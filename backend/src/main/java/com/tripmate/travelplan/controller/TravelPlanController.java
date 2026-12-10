@@ -1,5 +1,8 @@
 package com.tripmate.travelplan.controller;
 
+import com.tripmate.common.exception.BusinessException;
+import com.tripmate.common.exception.ErrorCode;
+import com.tripmate.common.result.PageResult;
 import com.tripmate.common.result.Result;
 import com.tripmate.common.security.CurrentUser;
 import com.tripmate.travelplan.dto.CreateTravelPlanRequest;
@@ -12,9 +15,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 /**
  * 旅行计划接口
@@ -26,12 +28,25 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TravelPlanController {
 
+    private static final int MAX_SIZE = 100;
+
     private final TravelPlanService travelPlanService;
     private final CurrentUser currentUser;
 
+    /**
+     * 分页查询当前用户的旅行计划
+     *
+     * <p>分页参数在此边界固化默认值与合法范围，非法值直接拒绝，
+     * 不把不确定性扩散到 Service / Mapper 层。</p>
+     */
     @GetMapping
-    public Result<List<TravelPlanResponse>> list() {
-        return Result.success(travelPlanService.listByUserId(currentUser.id()));
+    public Result<PageResult<TravelPlanResponse>> list(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        if (page < 1 || size < 1 || size > MAX_SIZE) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "分页参数不合法：page 从 1 开始，size 范围 1-" + MAX_SIZE);
+        }
+        return Result.success(travelPlanService.listByUserId(currentUser.id(), page, size));
     }
 
     @PostMapping

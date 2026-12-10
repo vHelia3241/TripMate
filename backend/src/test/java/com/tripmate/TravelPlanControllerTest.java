@@ -127,8 +127,9 @@ class TravelPlanControllerTest {
         mockMvc.perform(get("/api/travel-plans")
                         .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data", hasSize(1)))
-                .andExpect(jsonPath("$.data[0].title", is("A的计划")));
+                .andExpect(jsonPath("$.data.list", hasSize(1)))
+                .andExpect(jsonPath("$.data.total", is(1)))
+                .andExpect(jsonPath("$.data.list[0].title", is("A的计划")));
     }
 
     @Test
@@ -188,6 +189,76 @@ class TravelPlanControllerTest {
                         .header("Authorization", "Bearer " + tokenA)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)));
+    }
+
+    @Test
+    void list_defaultPagination_returnsTotalAndCurrentPage() throws Exception {
+        createPlan(tokenA, "A计划1");
+        createPlan(tokenA, "A计划2");
+
+        mockMvc.perform(get("/api/travel-plans")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.list", hasSize(2)))
+                .andExpect(jsonPath("$.data.total", is(2)))
+                .andExpect(jsonPath("$.data.page", is(1)))
+                .andExpect(jsonPath("$.data.size", is(10)));
+    }
+
+    @Test
+    void list_pagination_splitsResultsInOrder() throws Exception {
+        createPlan(tokenA, "旧计划");
+        long latestId = createPlan(tokenA, "新计划");
+
+        // 第一页 size=1：按创建时间倒序，应返回最新的一条
+        mockMvc.perform(get("/api/travel-plans")
+                        .param("page", "1")
+                        .param("size", "1")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.list", hasSize(1)))
+                .andExpect(jsonPath("$.data.total", is(2)))
+                .andExpect(jsonPath("$.data.list[0].id", is((int) latestId)));
+
+        // 第二页：应返回剩下的一条
+        mockMvc.perform(get("/api/travel-plans")
+                        .param("page", "2")
+                        .param("size", "1")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.list", hasSize(1)))
+                .andExpect(jsonPath("$.data.total", is(2)));
+    }
+
+    @Test
+    void list_pageBeyondRange_returnsEmptyListWithCorrectTotal() throws Exception {
+        createPlan(tokenA, "只有一条");
+
+        mockMvc.perform(get("/api/travel-plans")
+                        .param("page", "99")
+                        .param("size", "1")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.list", hasSize(0)))
+                .andExpect(jsonPath("$.data.total", is(1)));
+    }
+
+    @Test
+    void list_invalidPage_shouldReturn400() throws Exception {
+        mockMvc.perform(get("/api/travel-plans")
+                        .param("page", "0")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)));
+    }
+
+    @Test
+    void list_sizeExceedsLimit_shouldReturn400() throws Exception {
+        mockMvc.perform(get("/api/travel-plans")
+                        .param("size", "101")
+                        .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is(400)));
     }

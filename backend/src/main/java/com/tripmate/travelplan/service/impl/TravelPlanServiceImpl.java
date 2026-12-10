@@ -1,8 +1,10 @@
 package com.tripmate.travelplan.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.tripmate.common.exception.BusinessException;
 import com.tripmate.common.exception.ErrorCode;
+import com.tripmate.common.result.PageResult;
 import com.tripmate.entity.TravelPlan;
 import com.tripmate.mapper.TravelPlanMapper;
 import com.tripmate.travelplan.dto.CreateTravelPlanRequest;
@@ -19,9 +21,10 @@ import java.util.List;
  *
  * <p> 业务逻辑：</p>
  * <ul>
- *   <li><b>listByUserId</b>：必须按 user_id 过滤，按 created_at 倒序。
+ *   <li><b>listByUserId</b>：用 {@code selectPage} 分页查询，必须按 user_id 过滤，
+ *       按 created_at 倒序（同秒内用 id 倒序兜底），再组装成 {@code PageResult}。
  *       注意 {@code travelPlanMapper.selectList(null)} 会把全表查出来，
- *       那等于把所有人的计划都返回给当前用户，是最典型的越权漏洞。</li>
+ *       等于把所有人的计划都返回给当前用户，是最典型的越权漏洞。</li>
  *   <li><b>create</b>：先校验日期区间（结束日期早于开始日期抛
  *       {@code BusinessException(ErrorCode.BAD_REQUEST)}），
  *       再把 userId 写进实体——这个值只能来自方法入参，绝不能从 request 里取；
@@ -38,17 +41,26 @@ public class TravelPlanServiceImpl implements TravelPlanService {
     private final TravelPlanMapper travelPlanMapper;
 
     /**
-     * 根据用户 ID 列出所有旅行计划
+     * 分页查询用户的旅行计划
      *
      * @param userId 用户 ID
-     * @return 旅行计划列表
+     * @param page   页码，从 1 开始
+     * @param size   每页条数
+     * @return 当前页数据及总条数
      */
     @Override
-    public List<TravelPlanResponse> listByUserId(Long userId) {
+    public PageResult<TravelPlanResponse> listByUserId(Long userId, int page, int size) {
         QueryWrapper<TravelPlan> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("user_id", userId).orderByDesc("created_at").orderByDesc("id");
-        List<TravelPlan> travelPlanList = travelPlanMapper.selectList(queryWrapper);
-        return travelPlanList.stream().map(this::toResponse).toList();
+        Page<TravelPlan> p = new Page<>(page, size);
+        Page<TravelPlan> travelPlans = travelPlanMapper.selectPage(p, queryWrapper);
+        if (travelPlans.getTotal() == 0){
+            return new PageResult<>(List.of(), 0, page, size);
+        }
+        return new PageResult<>(travelPlans.getRecords().stream().map(this::toResponse).toList(),
+                                travelPlans.getTotal(),
+                                page,
+                                size);
     }
 
     /**

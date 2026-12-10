@@ -1,6 +1,7 @@
 package com.tripmate.travelplan.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.tripmate.common.exception.BusinessException;
 import com.tripmate.common.exception.ErrorCode;
@@ -9,12 +10,14 @@ import com.tripmate.entity.TravelPlan;
 import com.tripmate.mapper.TravelPlanMapper;
 import com.tripmate.travelplan.dto.CreateTravelPlanRequest;
 import com.tripmate.travelplan.dto.TravelPlanResponse;
+import com.tripmate.travelplan.dto.UpdateTravelPlanRequest;
 import com.tripmate.travelplan.service.TravelPlanService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.List;
+import java.time.temporal.ChronoUnit;
 
 /**
  * 旅行计划业务实现
@@ -54,9 +57,6 @@ public class TravelPlanServiceImpl implements TravelPlanService {
         queryWrapper.eq("user_id", userId).orderByDesc("created_at").orderByDesc("id");
         Page<TravelPlan> p = new Page<>(page, size);
         Page<TravelPlan> travelPlans = travelPlanMapper.selectPage(p, queryWrapper);
-        if (travelPlans.getTotal() == 0){
-            return new PageResult<>(List.of(), 0, page, size);
-        }
         return new PageResult<>(travelPlans.getRecords().stream().map(this::toResponse).toList(),
                                 travelPlans.getTotal(),
                                 page,
@@ -72,20 +72,19 @@ public class TravelPlanServiceImpl implements TravelPlanService {
      */
     @Override
     public TravelPlanResponse create(Long userId, CreateTravelPlanRequest request) {
-        if (request.getEndDate().isBefore(request.getStartDate())){
-            throw new BusinessException(ErrorCode.BAD_REQUEST);
-        }
+        Integer numDays = resolveNumDays(request.getStartDate(), request.getEndDate(), request.getNumDays());
+        LocalDateTime now = LocalDateTime.now();
         TravelPlan travelPlan = TravelPlan.builder()
                 .userId(userId)
                 .title(request.getTitle())
                 .city(request.getCity())
                 .startDate(request.getStartDate())
                 .endDate(request.getEndDate())
+                .numDays(numDays)
                 .totalBudget(request.getTotalBudget())
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
-        LocalDateTime now = LocalDateTime.now();
-        travelPlan.setCreatedAt(now);
-        travelPlan.setUpdatedAt(now);
         travelPlanMapper.insert(travelPlan);
         return toResponse(travelPlan);
     }
@@ -108,6 +107,92 @@ public class TravelPlanServiceImpl implements TravelPlanService {
         return toResponse(travelPlan);
     }
 
+    /**
+     * 更新旅行计划
+     *
+     * <p>实现要点：把 user_id 和 id 一起放进更新条件，用受影响行数判断是否命中。
+     * 行数为 0 说明计划不存在或不属于当前用户，统一抛 404。
+     * 不要把"先查再改"拆成两步——两步之间数据可能被其他请求改动或删除（TOCTOU 竞态）。</p>
+     *
+     * @param userId  用户 ID
+     * @param planId  旅行计划 ID
+     * @param request 更新内容
+     * @return 更新后的计划
+     */
+    @Override
+    public TravelPlanResponse update(Long userId, Long planId, UpdateTravelPlanRequest request) {
+        Integer numDays = resolveNumDays(request.getStartDate(), request.getEndDate(), request.getNumDays());
+
+        TravelPlan update = TravelPlan.builder()
+                .title(request.getTitle())
+                .city(request.getCity())
+                .startDate(request.getStartDate())
+                .endDate(request.getEndDate())
+                .numDays(numDays)
+                .totalBudget(request.getTotalBudget())
+                .updatedAt(LocalDateTime.now())
+                .build();
+
+        // 条件必须同时带 user_id：防止越权改他人计划；不要先查再改（TOCTOU 竞态）
+        UpdateWrapper<TravelPlan> qw = new UpdateWrapper<>();
+        qw.eq("user_id", userId).eq("id", planId);
+        int rows = travelPlanMapper.update(update, qw);
+        if (rows == 0) {
+            // 计划不存在或不属于当前用户，统一 404，不泄露该 ID 是否存在
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        // rows > 0 说明 WHERE user_id + id 命中，取回的必属当前用户
+        TravelPlan updated = travelPlanMapper.selectById(planId);
+        return toResponse(updated);
+    }
+
+    /**
+     * 删除旅行计划
+     *
+     * <p>与更新同理：删除条件必须同时包含 user_id 与 id，用受影响行数判断结果。
+     * 删除成功返回 void，不返回被删数据，避免响应里带出多余信息。</p>
+     *
+     * @param userId 用户 ID
+     * @param planId 旅行计划 ID
+     */
+    @Override
+    public void delete(Long userId, Long planId) {
+        QueryWrapper<TravelPlan> wrapper = new QueryWrapper<>();
+        wrapper.eq("user_id", userId).eq("id", planId);
+        int rows = travelPlanMapper.delete(wrapper);
+        if (rows == 0) {
+            // 不存在或不属于当前用户，统一 404
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+    }
+
+    /**
+     * 校验日期三态合法性，并返回应持久化的 numDays。create 与 update 共用。
+     *
+     * <p>规则：
+     * <ul>
+     *   <li>startDate 与 endDate 必须同时有值或同时为空，单边缺失 → 400；</li>
+     *   <li>都有值时校验 end >= start（含相等，当天往返算 1 天），否则 400；
+     *       numDays 由服务端按 end-start+1 回填，覆盖客户端传值；</li>
+     *   <li>都为空时采纳 request 传入的 numDays（@Min 已保证 >=1，可为 null）。</li>
+     * </ul>
+     * 跨年安全：用 {@link ChronoUnit#DAYS} 计算，不要用 getDayOfYear()（跨年会算成负数）。
+     */
+    private Integer resolveNumDays(LocalDate startDate, LocalDate endDate, Integer requestedNumDays) {
+        boolean hasStart = startDate != null;
+        boolean hasEnd = endDate != null;
+        if (hasStart != hasEnd) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        if (hasStart) {
+            if (endDate.isBefore(startDate)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST);
+            }
+            return (int) ChronoUnit.DAYS.between(startDate, endDate) + 1;
+        }
+        return requestedNumDays;
+    }
+
     private TravelPlanResponse toResponse(TravelPlan entity) {
         return new TravelPlanResponse(
                 entity.getId(),
@@ -115,6 +200,7 @@ public class TravelPlanServiceImpl implements TravelPlanService {
                 entity.getCity(),
                 entity.getStartDate(),
                 entity.getEndDate(),
+                entity.getNumDays(),
                 entity.getTotalBudget(),
                 entity.getCreatedAt()
         );

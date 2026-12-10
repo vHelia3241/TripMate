@@ -23,6 +23,7 @@ public class TravelPlanResponse {
     private String city;
     private LocalDate startDate;
     private LocalDate endDate;
+    private Integer numDays;
     private BigDecimal totalBudget;
     private LocalDateTime createdAt;
 }

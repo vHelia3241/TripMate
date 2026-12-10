@@ -24,8 +24,12 @@ import java.util.List;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -59,6 +63,10 @@ class TravelPlanControllerTest {
     private JwtService jwtService;
 
     private MockMvc mockMvc;
+
+    private static final String UPDATE_BODY = """
+            {"title":"新标题","city":"苏州","startDate":"2026-06-01","endDate":"2026-06-05","totalBudget":2000.00}
+            """;
 
     private User userA;
     private User userB;
@@ -193,6 +201,134 @@ class TravelPlanControllerTest {
                 .andExpect(jsonPath("$.code", is(400)));
     }
 
+    /**
+     * 只知道玩几天、不知道具体日期：合法。库里 start/end 为 NULL，num_days 原样保留。
+     */
+    @Test
+    void create_onlyNumDays_noDates_shouldSucceed() throws Exception {
+        String body = """
+                {"title":"成都玩五天","city":"成都","numDays":5}
+                """;
+
+        mockMvc.perform(post("/api/travel-plans")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(0)))
+                .andExpect(jsonPath("$.data.numDays", is(5)))
+                .andExpect(jsonPath("$.data.startDate").doesNotExist())
+                .andExpect(jsonPath("$.data.endDate").doesNotExist());
+
+        TravelPlan saved = travelPlanMapper.selectList(null).get(0);
+        assertNull(saved.getStartDate(), "未确定日期时开始日期应为 NULL");
+        assertNull(saved.getEndDate(), "未确定日期时结束日期应为 NULL");
+        assertEquals(5, saved.getNumDays(), "只传天数时应原样保留 numDays");
+    }
+
+    /**
+     * 日期与天数都没给：完全待定，也合法，三者都存 NULL。
+     */
+    @Test
+    void create_noDatesNoNumDays_shouldSucceed() throws Exception {
+        String body = """
+                {"title":"想去成都","city":"成都"}
+                """;
+
+        mockMvc.perform(post("/api/travel-plans")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(0)));
+
+        TravelPlan saved = travelPlanMapper.selectList(null).get(0);
+        assertNull(saved.getStartDate());
+        assertNull(saved.getEndDate());
+        assertNull(saved.getNumDays());
+    }
+
+    /**
+     * 只给开始日期不给结束日期（或反过来）：不允许，必须给一对，且不能落库。
+     */
+    @Test
+    void create_onlyStartDate_noEnd_shouldReturn400() throws Exception {
+        String body = """
+                {"title":"单边日期","city":"成都","startDate":"2026-05-01"}
+                """;
+
+        mockMvc.perform(post("/api/travel-plans")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)));
+
+        assertEquals(0L, travelPlanMapper.selectCount(null), "非法请求不应写入任何数据");
+    }
+
+    /**
+     * 起止日期已确定时，numDays 由服务端按 end-start+1 回填，忽略客户端传值。
+     * 2026-05-01 ~ 2026-05-05 共 5 天，即使客户端传 99 也必须存 5。
+     */
+    @Test
+    void create_bothDates_shouldBackfillNumDaysAndIgnoreClientValue() throws Exception {
+        String body = """
+                {"title":"成都五日","city":"成都","startDate":"2026-05-01","endDate":"2026-05-05","numDays":99}
+                """;
+
+        mockMvc.perform(post("/api/travel-plans")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(0)))
+                .andExpect(jsonPath("$.data.numDays", is(5)));
+
+        TravelPlan saved = travelPlanMapper.selectList(null).get(0);
+        assertEquals(5, saved.getNumDays(), "有日期时 numDays 必须按 end-start+1 回填，不能信客户端");
+    }
+
+    /**
+     * numDays 字段级约束：小于 1 直接 400（DTO @Min 注解兜底，不进 Service）。
+     */
+    @Test
+    void create_numDaysZero_shouldReturn400() throws Exception {
+        String body = """
+                {"title":"零天","city":"成都","numDays":0}
+                """;
+
+        mockMvc.perform(post("/api/travel-plans")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)));
+    }
+
+    /**
+     * 预算允许为空：用户不确定花多少时，不应被迫编一个数字。
+     * 库里必须存 NULL，而不是 0——0 会被后续 AI 误解为"零预算"。
+     */
+    @Test
+    void create_withoutBudget_shouldSucceedWithNullBudget() throws Exception {
+        String body = """
+                {"title":"预算待定","city":"杭州","startDate":"2026-05-01","endDate":"2026-05-03"}
+                """;
+
+        mockMvc.perform(post("/api/travel-plans")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(0)))
+                .andExpect(jsonPath("$.data.title", is("预算待定")))
+                .andExpect(jsonPath("$.data.totalBudget").doesNotExist());
+
+        TravelPlan saved = travelPlanMapper.selectList(null).get(0);
+        assertNull(saved.getTotalBudget(), "未填预算时数据库中应为 NULL，而不是 0");
+    }
+
     @Test
     void list_defaultPagination_returnsTotalAndCurrentPage() throws Exception {
         createPlan(tokenA, "A计划1");
@@ -261,6 +397,112 @@ class TravelPlanControllerTest {
                         .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is(400)));
+    }
+
+    @Test
+    void update_ownPlan_shouldReturnUpdatedData() throws Exception {
+        long planId = createPlan(tokenA, "原标题");
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(UPDATE_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(0)))
+                .andExpect(jsonPath("$.data.title", is("新标题")))
+                .andExpect(jsonPath("$.data.city", is("苏州")));
+
+        TravelPlan saved = travelPlanMapper.selectById(planId);
+        assertNotNull(saved);
+        assertEquals("新标题", saved.getTitle());
+        assertEquals("苏州", saved.getCity());
+    }
+
+    /**
+     * 越权更新：B 拿自己的令牌改 A 的计划，必须 404 且数据保持原样。
+     */
+    @Test
+    void update_otherUsersPlan_shouldReturn404_andKeepOriginal() throws Exception {
+        long planId = createPlan(tokenA, "A的原标题");
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenB)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(UPDATE_BODY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code", is(404)));
+
+        TravelPlan saved = travelPlanMapper.selectById(planId);
+        assertNotNull(saved);
+        assertEquals("A的原标题", saved.getTitle(), "越权更新不能改动他人数据");
+    }
+
+    @Test
+    void update_notExist_shouldReturn404() throws Exception {
+        mockMvc.perform(put("/api/travel-plans/999999")
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(UPDATE_BODY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code", is(404)));
+    }
+
+    @Test
+    void update_endDateBeforeStartDate_shouldReturn400() throws Exception {
+        long planId = createPlan(tokenA, "原标题");
+        String badBody = """
+                {"title":"倒序日期","city":"苏州","startDate":"2026-06-05","endDate":"2026-06-01","totalBudget":2000.00}
+                """;
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)));
+
+        assertEquals("原标题", travelPlanMapper.selectById(planId).getTitle());
+    }
+
+    @Test
+    void delete_ownPlan_shouldRemoveFromDb() throws Exception {
+        long planId = createPlan(tokenA, "待删除");
+
+        mockMvc.perform(delete("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(0)));
+
+        assertNull(travelPlanMapper.selectById(planId), "计划应已从数据库删除");
+    }
+
+    /**
+     * 越权删除：B 删不掉 A 的计划，且数据必须还在。
+     */
+    @Test
+    void delete_otherUsersPlan_shouldReturn404_andKeepData() throws Exception {
+        long planId = createPlan(tokenA, "A的计划");
+
+        mockMvc.perform(delete("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenB))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code", is(404)));
+
+        assertNotNull(travelPlanMapper.selectById(planId), "越权删除不能删掉他人数据");
+    }
+
+    @Test
+    void delete_twice_shouldReturn404OnSecondCall() throws Exception {
+        long planId = createPlan(tokenA, "只删一次");
+
+        mockMvc.perform(delete("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code", is(404)));
     }
 
     private String validBody(String title) {

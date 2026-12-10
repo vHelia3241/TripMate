@@ -3,6 +3,7 @@ package com.tripmate.travelplan.service;
 import com.tripmate.common.result.PageResult;
 import com.tripmate.travelplan.dto.CreateTravelPlanRequest;
 import com.tripmate.travelplan.dto.TravelPlanResponse;
+import com.tripmate.travelplan.dto.UpdateTravelPlanRequest;
 
 /**
  * 旅行计划业务接口
@@ -42,4 +43,26 @@ public interface TravelPlanService {
      * @return 计划详情
      */
     TravelPlanResponse getOwned(Long userId, Long planId);
+
+    /**
+     * 更新归属于指定用户的计划
+     *
+     * <p>归属不可变更：只能改内容，不能改 user_id。计划不存在或不属于该用户时统一抛 404。</p>
+     *
+     * @param userId  当前登录用户 ID
+     * @param planId  计划 ID
+     * @param request 更新后的计划内容
+     * @return 更新后的计划
+     */
+    TravelPlanResponse update(Long userId, Long planId, UpdateTravelPlanRequest request);
+
+    /**
+     * 删除归属于指定用户的计划
+     *
+     * <p>计划不存在或不属于该用户时统一抛 404，避免攻击者通过删除结果判断 ID 是否存在。</p>
+     *
+     * @param userId 当前登录用户 ID
+     * @param planId 计划 ID
+     */
+    void delete(Long userId, Long planId);
 }

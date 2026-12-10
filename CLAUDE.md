@@ -12,9 +12,10 @@
 
 ### 核心功能
 
-1. **AI 旅行规划**：通过自然语言交互收集用户需求，生成单城市多日旅行计划，支持用户修改和确认。
-2. **旅行足迹地图**：记录用户到访的城市和省份，支持省份点亮及地图展示。
-3. **旅行记忆相册**：记录旅行中的照片和文字，逐步完善旅行记忆。
+1. **目的地推荐**：用户不确定去哪时，提供出发城市、可支配时间与预算，AI 给出若干候选目的地及理由，用户选定后再进入行程规划。
+2. **AI 旅行规划**：通过自然语言交互收集用户需求，生成单城市多日旅行计划，支持用户修改和确认。
+3. **旅行足迹地图**：记录用户到访的城市和省份，支持省份点亮及地图展示。
+4. **旅行记忆相册**：记录旅行中的照片和文字，逐步完善旅行记忆。
 
 ### 产品边界
 
@@ -22,6 +23,8 @@
 - AI 负责需求理解、规划建议和行程调整。
 - Java 后端负责业务规则、数据校验、预算计算和数据持久化。
 - 用户确认前，AI 生成的行程仅作为草稿，不直接覆盖正式计划。
+- 目的地推荐属于"建议"，用户未采纳前不生成正式旅行计划；推荐不改变已有计划数据。
+- 旅行计划的预算字段允许为空，表示"尚未确定、等待估算"。不得用 0 或编造的数字占位——假数据会误导后续 AI 判断。
 - 不引入不必要的微服务和复杂 Multi-Agent 架构。
 
 ## 2. 技术栈
@@ -71,9 +74,10 @@ TripMate/
 
 | 模块 | 核心职责 |
 |---|---|
-| common | 公共配置、统一响应、异常处理、通用工具类 |
+| common | 公共配置、统一响应（Result / PageResult）、异常处理、当前用户上下文、通用工具类 |
 | user | 用户注册、登录、身份认证和权限管理 |
-| planning | 规划会话、需求管理、草稿管理、版本管理、行程校验和正式保存 |
+| travelplan | 旅行计划的创建、分页查询、详情、更新与删除，所有操作按当前登录用户隔离 |
+| planning | 目的地推荐、规划会话、需求管理、草稿管理、版本管理、行程校验和正式保存 |
 | ai | Agent 编排、Prompt 管理、需求分析、景点推荐、行程生成与修改 |
 | mcp | MCP Client 连接管理、工具发现、工具注册和工具筛选 |
 | map | 地图服务适配、地理编码、景点数据和路线查询 |
@@ -170,9 +174,23 @@ TripMate/
 
 - 接口路径统一使用 /api 前缀。
 - 请求参数应进行必要的校验。
-- 接口响应格式应保持统一。
+- 接口响应格式应保持统一，结构为 `{code, message, data}`。
+- 业务错误码与 HTTP 状态码保持一致：4xx 表示调用方可以修正的问题，5xx 表示服务端缺陷。
 - 使用明确的业务异常表达可预期的业务错误。
+- 日志按异常成因分级：可预期的业务错误记 WARN 且不打印堆栈，服务端缺陷记 ERROR 并保留堆栈。
 - 不向客户端返回数据库密码、API Key、堆栈信息等内部敏感信息。
+
+### 4.5 AI 能力设计约定
+
+调用大模型的代码必须遵守以下约定，避免把模型的不确定性引入业务核心：
+
+1. 模型输出必须是结构化数据（固定 DTO 或 JSON Schema），不接受自由文本直接入库。
+2. 模型产生的事实性数据（城市是否存在、距离、价格、开放时间）必须由服务端二次校验，或来自可信数据源，不得直接信任模型输出。
+3. 模型调用不得放在数据库事务内，也不得长时间占用 HTTP 请求线程；耗时场景使用流式响应或异步任务。
+4. 每次模型调用必须设置超时与降级策略；模型不可用时返回可理解的业务错误，不能直接抛 500。
+5. 提示词集中管理，不散落在业务代码里。
+6. AI 只负责需求理解、创意与建议；预算计算、权限判定、数据校验等确定性规则由 Java 业务层负责。
+7. 用户可见的 AI 生成内容必须标注为"建议/草稿"，用户确认后才落库为正式数据。
 
 ## 5. AI 编程协作规则
 
@@ -256,21 +274,32 @@ TripMate/
 - 数据库账号口令已从 application.yaml 移除，仅保留在 application-local.yaml；默认激活 local profile。
 - 数据库建表脚本 schema.sql 已入库，单元测试使用 H2 内存库隔离。
 - 项目基础协作规范 CLAUDE.md、运行说明 DEVELOPMENT.md。
+- 错误语义与 HTTP 状态码对齐；异常日志按成因分级（业务异常 WARN 不打堆栈，系统异常 ERROR 保留堆栈）。
+- 当前用户上下文 CurrentUser，从 SecurityContext 读取 userId，未认证时统一抛 401。
+- 通用分页结果 PageResult；MyBatis-Plus 分页插件已注册。
+- 旅行计划模块 /api/travel-plans：分页列表、创建、详情均已实现，列表与详情按当前用户隔离，访问他人计划返回 404。
+- 旅行计划接口测试覆盖：未认证 401、归属取自登录用户而非请求体、越权访问 404、分页参数边界。
 
 **当前代码结构（按实际源码）：**
 
 | 包 / 模块 | 实际内容 |
 |---|---|
 | com.tripmate | 启动类 TripmateBackendApplication |
-| com.tripmate.common | Result 统一响应、BusinessException、ErrorCode、GlobalExceptionHandler、HealthController |
+| com.tripmate.common.result | Result 统一响应、PageResult 分页结果 |
+| com.tripmate.common.exception | BusinessException、ErrorCode、GlobalExceptionHandler |
+| com.tripmate.common.security | CurrentUser 当前用户上下文 |
+| com.tripmate.common.controller | HealthController |
 | com.tripmate.auth | JwtService、JwtAuthenticationFilter |
-| com.tripmate.config | SecurityConfig、JwtProperties、PasswordConfig |
+| com.tripmate.config | SecurityConfig、JwtProperties、PasswordConfig、MybatisPlusConfig |
 | com.tripmate.user | AuthController、UserService / UserServiceImpl、注册与登录 DTO |
+| com.tripmate.travelplan | TravelPlanController、TravelPlanService / TravelPlanServiceImpl、创建与更新请求 DTO、响应 DTO |
 | com.tripmate.entity | 8 个数据库实体 |
 | com.tripmate.mapper | 8 个 MyBatis-Plus Mapper |
 
 ### 7.2 尚未完成
 
+- 旅行计划的更新与删除：接口、DTO、测试已就绪，Service 实现尚未完成。
+- 目的地推荐功能。
 - Vue 3 前端工程。
 - 核心业务 Service（规划会话、草稿、版本管理、行程校验）尚未实现。
 - Spring AI 集成。
@@ -278,7 +307,7 @@ TripMate/
 - MCP Client 和 MCP Server 接入。
 - 地图服务与天气服务接入。
 - Redis 集成。
-- 旅行规划、足迹地图等业务功能。
+- 旅行足迹地图、旅行记忆相册。
 
 以上状态应随着实际开发进度更新，不得将计划中的功能描述为已经实现。
 

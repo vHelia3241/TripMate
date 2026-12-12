@@ -8,8 +8,11 @@
 --      因此先建全部表，再统一添加外键约束
 --   3. 每张表显式声明 ENGINE=InnoDB：本机 MySQL 的默认存储引擎为 MyISAM，
 --      而 MyISAM 会静默忽略外键，必须显式指定
---   4. updated_at 的自动更新由应用层维护（MyBatis-Plus 自动填充），
+--   4. created_at / updated_at 由业务层显式赋值，
 --      不使用 ON UPDATE CURRENT_TIMESTAMP，以便同一脚本可在 H2 测试库执行
+--   5. 需求快照使用 TEXT 存 JSON 文本，而不是 JSON 类型：
+--      H2 在 MySQL 兼容模式下会把普通字符串存成 JSON 字符串字面量，与 MySQL 语义不一致，
+--      统一用 TEXT + 应用层 Jackson 序列化，保证测试库与生产库行为一致
 -- =============================================================
 
 CREATE TABLE users (
@@ -51,8 +54,8 @@ CREATE TABLE planning_session (
   user_id             BIGINT      NOT NULL COMMENT '用户 ID',
   travel_plan_id      BIGINT      DEFAULT NULL COMMENT '关联的正式旅行计划 ID',
   status              VARCHAR(32) NOT NULL COMMENT '规划会话状态',
-  original_requirement JSON       COMMENT '原始需求',
-  current_requirement  JSON       COMMENT '当前需求',
+  original_requirement TEXT       COMMENT '原始需求快照(JSON 文本)',
+  current_requirement  TEXT       COMMENT '当前需求快照(JSON 文本)',
   created_at          DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at          DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id)
@@ -60,9 +63,10 @@ CREATE TABLE planning_session (
 
 CREATE TABLE itinerary_version (
   id                BIGINT   NOT NULL AUTO_INCREMENT,
-  travel_plan_id    BIGINT   NOT NULL COMMENT '所属旅行计划 ID',
-  source_session_id BIGINT   NOT NULL COMMENT '生成该版本的规划会话 ID',
-  version_number    INT      NOT NULL COMMENT '旅行计划内的版本号',
+  travel_plan_id    BIGINT       NOT NULL COMMENT '所属旅行计划 ID',
+  source_session_id BIGINT       DEFAULT NULL COMMENT '生成该版本的规划会话 ID: 手工恢复历史版本时为 NULL',
+  change_reason     VARCHAR(255) DEFAULT NULL COMMENT '版本变更原因，如“恢复自 V1”',
+  version_number    INT          NOT NULL COMMENT '旅行计划内的版本号',
   created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '版本创建时间',
   PRIMARY KEY (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '正式行程版本表';
@@ -92,7 +96,7 @@ CREATE TABLE planning_revision (
   revision_no          INT         NOT NULL COMMENT '会话内修订版本号',
   change_type          VARCHAR(32) NOT NULL COMMENT '变更类型',
   user_input           TEXT        COMMENT '用户输入内容',
-  requirement_snapshot JSON        COMMENT '需求快照',
+  requirement_snapshot TEXT        COMMENT '需求快照(JSON 文本)',
   created_at           DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   PRIMARY KEY (id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '规划修订记录表';
@@ -109,7 +113,8 @@ CREATE INDEX idx_planning_session_user_id ON planning_session (user_id);
 CREATE INDEX idx_planning_session_travel_plan_id ON planning_session (travel_plan_id);
 
 CREATE UNIQUE INDEX uk_plan_version ON itinerary_version (travel_plan_id, version_number);
-CREATE UNIQUE INDEX uk_source_session_id ON itinerary_version (source_session_id);
+-- 同一规划会话可以确认出多个版本（每次调整后确认都会新增版本），因此不能做唯一约束
+CREATE INDEX idx_itinerary_version_source_session ON itinerary_version (source_session_id);
 CREATE INDEX idx_itinerary_version_travel_plan_id ON itinerary_version (travel_plan_id);
 
 CREATE UNIQUE INDEX uk_version_day ON itinerary_day (version_id, day_number);
@@ -129,19 +134,21 @@ ALTER TABLE travel_plan
   ADD CONSTRAINT fk_travel_plan_current_version
     FOREIGN KEY (current_version_id) REFERENCES itinerary_version (id) ON DELETE SET NULL ON UPDATE CASCADE;
 
+-- 删除用户或旅行计划时，其规划会话一并删除（会话是计划的从属数据）
 ALTER TABLE planning_session
   ADD CONSTRAINT fk_planning_session_user
-    FOREIGN KEY (user_id) REFERENCES users (id);
+    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE planning_session
   ADD CONSTRAINT fk_planning_session_travel_plan
-    FOREIGN KEY (travel_plan_id) REFERENCES travel_plan (id);
+    FOREIGN KEY (travel_plan_id) REFERENCES travel_plan (id) ON DELETE CASCADE ON UPDATE CASCADE;
 
 ALTER TABLE itinerary_version
   ADD CONSTRAINT fk_itinerary_version_travel_plan
     FOREIGN KEY (travel_plan_id) REFERENCES travel_plan (id) ON DELETE CASCADE ON UPDATE CASCADE;
+-- 会话删除时，由该会话产生的版本一并删除（手工恢复产生的版本 source_session_id 为 NULL）
 ALTER TABLE itinerary_version
   ADD CONSTRAINT fk_itinerary_version_source_session
-    FOREIGN KEY (source_session_id) REFERENCES planning_session (id) ON UPDATE CASCADE;
+    FOREIGN KEY (source_session_id) REFERENCES planning_session (id) ON DELETE CASCADE ON UPDATE CASCADE;
 
 ALTER TABLE itinerary_day
   ADD CONSTRAINT fk_itinerary_day_version

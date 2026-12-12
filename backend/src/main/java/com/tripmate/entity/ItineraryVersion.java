@@ -14,6 +14,7 @@ public class ItineraryVersion {
     private Long id;
     private Long travelPlanId;
     private Long sourceSessionId;
+    private String changeReason;
     private Integer versionNumber;
     private LocalDateTime createdAt;
 }

@@ -9,6 +9,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
@@ -54,6 +55,16 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Result<Void>> handleHttpMessageNotReadable(HttpMessageNotReadableException e) {
         log.warn("请求体解析失败: {}", e.getMessage());
         return build(ErrorCode.REQUEST_BODY_MALFORMED.getCode(), ErrorCode.REQUEST_BODY_MALFORMED.getMessage());
+    }
+
+    /**
+     * 路径参数或查询参数类型不匹配（如 /api/travel-plans/abc）属于调用方错误，
+     * 必须返回 400，不能落入兜底的 500。
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Result<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
+        log.warn("请求参数类型不匹配: name={}, value={}", e.getName(), e.getValue());
+        return build(ErrorCode.BAD_REQUEST.getCode(), "请求参数格式错误：" + e.getName());
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

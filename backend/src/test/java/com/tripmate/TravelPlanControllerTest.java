@@ -103,6 +103,29 @@ class TravelPlanControllerTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void detail_withoutToken_shouldReturn401() throws Exception {
+        mockMvc.perform(get("/api/travel-plans/1"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code", is(401)));
+    }
+
+    @Test
+    void update_withoutToken_shouldReturn401() throws Exception {
+        mockMvc.perform(put("/api/travel-plans/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(UPDATE_BODY))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code", is(401)));
+    }
+
+    @Test
+    void delete_withoutToken_shouldReturn401() throws Exception {
+        mockMvc.perform(delete("/api/travel-plans/1"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code", is(401)));
+    }
+
     /**
      * 请求体里故意塞入 userB 的 userId，服务端必须忽略，归属仍为当前登录用户。
      */
@@ -171,6 +194,17 @@ class TravelPlanControllerTest {
                         .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code", is(404)));
+    }
+
+    /**
+     * 路径参数类型不合法是调用方错误，应返回 400，而不是被兜底成 500。
+     */
+    @Test
+    void detail_nonNumericId_shouldReturn400() throws Exception {
+        mockMvc.perform(get("/api/travel-plans/abc")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)));
     }
 
     @Test
@@ -462,6 +496,111 @@ class TravelPlanControllerTest {
                 .andExpect(jsonPath("$.code", is(400)));
 
         assertEquals("原标题", travelPlanMapper.selectById(planId).getTitle());
+    }
+
+    /**
+     * 更新时同样只给单边日期：必须 400，且原数据保持不变。
+     */
+    @Test
+    void update_onlyStartDate_shouldReturn400_andKeepData() throws Exception {
+        long planId = createPlan(tokenA, "原标题");
+        String badBody = """
+                {"title":"单边日期","city":"苏州","startDate":"2026-06-01"}
+                """;
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)));
+
+        assertEquals("原标题", travelPlanMapper.selectById(planId).getTitle());
+    }
+
+    /**
+     * 更新时给出成对日期：numDays 由服务端按 end-start+1 回填，忽略客户端传值。
+     */
+    @Test
+    void update_bothDates_shouldBackfillNumDays() throws Exception {
+        long planId = createPlan(tokenA, "原标题");
+        String body = """
+                {"title":"改期","city":"苏州","startDate":"2026-07-01","endDate":"2026-07-03","numDays":99}
+                """;
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.numDays", is(3)));
+
+        assertEquals(3, travelPlanMapper.selectById(planId).getNumDays());
+    }
+
+    /**
+     * PUT 是全量替换：请求里不传预算，库里的旧预算必须被清空，而不是被静默保留。
+     * 这依赖实体 totalBudget 上的 updateStrategy = ALWAYS，否则 MP 会跳过 null 字段。
+     */
+    @Test
+    void update_withoutBudget_shouldClearStoredBudget() throws Exception {
+        long planId = createPlan(tokenA, "原标题");
+        String body = """
+                {"title":"预算待定","city":"苏州","startDate":"2026-07-01","endDate":"2026-07-03"}
+                """;
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalBudget").doesNotExist());
+
+        assertNull(travelPlanMapper.selectById(planId).getTotalBudget(), "不传预算时应清空为 NULL");
+    }
+
+    /**
+     * PUT 全量替换下，不传日期与天数表示"改回待定"，三者都必须被清空。
+     */
+    @Test
+    void update_withoutDatesAndNumDays_shouldClearStoredValue() throws Exception {
+        long planId = createPlan(tokenA, "原标题");
+        String body = """
+                {"title":"日期待定","city":"苏州"}
+                """;
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.startDate").doesNotExist())
+                .andExpect(jsonPath("$.data.endDate").doesNotExist())
+                .andExpect(jsonPath("$.data.numDays").doesNotExist());
+
+        TravelPlan saved = travelPlanMapper.selectById(planId);
+        assertNull(saved.getStartDate());
+        assertNull(saved.getEndDate());
+        assertNull(saved.getNumDays());
+    }
+
+    /**
+     * 更新请求体里塞 userId 也不能改变归属：DTO 没有该字段，服务端更新条件只认登录用户。
+     */
+    @Test
+    void update_shouldIgnoreUserIdInRequestBody() throws Exception {
+        long planId = createPlan(tokenA, "原标题");
+        String body = """
+                {"title":"改标题","city":"苏州","startDate":"2026-07-01","endDate":"2026-07-03","userId":%d}
+                """.formatted(userB.getId());
+
+        mockMvc.perform(put("/api/travel-plans/" + planId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk());
+
+        assertEquals(userA.getId(), travelPlanMapper.selectById(planId).getUserId(), "计划归属不可通过更新请求变更");
     }
 
     @Test

@@ -14,8 +14,10 @@ public class PlanningRevision {
     private Long id;
     private Long sessionId;
     private Integer revisionNo;
+    // 修改类型
     private String changeType;
     private String userInput;
+    // 需求快照
     private String requirementSnapshot;
     private LocalDateTime createdAt;
 }

@@ -15,7 +15,9 @@ public class PlanningSession {
     private Long userId;
     private Long travelPlanId;
     private String status;
+    // 原始需求
     private String originalRequirement;
+    // 当前需求快照
     private String currentRequirement;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

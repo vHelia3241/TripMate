@@ -43,6 +43,16 @@
    | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | 数据库连接 |
    | `JWT_SECRET` | JWT 签名密钥，生产环境必须设置 |
 
+## 2.1 已有库升级
+
+已有数据库如果是用旧版 `schema.sql` 初始化的，需要执行一次迁移脚本（只需执行一次，空库不要执行）：
+
+```bash
+mysql -u root -p tripmate < backend/src/main/resources/db/migration/20261211_planning_alignment.sql
+```
+
+迁移内容：需求快照字段改为 TEXT 存 JSON 文本、版本表允许 `source_session_id` 为空并新增 `change_reason`、同一会话允许多版本、删除计划/用户时级联删除会话与版本。
+
 ## 3. 启动
 
 ```bash

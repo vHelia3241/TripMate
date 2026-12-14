@@ -12,7 +12,8 @@ public enum ErrorCode {
     NOT_FOUND(404, "资源不存在"),
     USERNAME_ALREADY_EXISTS(409, "用户名已存在"),
     LOGIN_FAILED(401, "用户名或密码错误"),
-    INTERNAL_SERVER_ERROR(500, "服务器内部错误");
+    INTERNAL_SERVER_ERROR(500, "服务器内部错误"),
+    INVALID_REQUEST(400, "无效请求");
 
     private final int code;
     private final String message;

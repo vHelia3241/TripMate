@@ -5,9 +5,11 @@ import com.tripmate.common.exception.BusinessException;
 import com.tripmate.common.exception.ErrorCode;
 import com.tripmate.entity.ItineraryVersion;
 import com.tripmate.entity.PlanningRevision;
+import com.tripmate.entity.PlanningSession;
 import com.tripmate.mapper.ItineraryVersionMapper;
 import com.tripmate.mapper.PlanningRevisionMapper;
 import com.tripmate.planning.dto.*;
+import com.tripmate.planning.enums.PlanningSessionStatus;
 import com.tripmate.planning.service.PlanningService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -87,6 +89,26 @@ public class PlanningServiceImpl implements PlanningService {
     public ItineraryVersionResponse confirm(Long userId, Long sessionId, ConfirmItineraryRequest request) {
         // TODO 待实现
         return null;
+    }
+
+    /**
+     * 把规划会话实体装配成响应 DTO：解析需求快照、查最新修订号。
+     * 集中在一处，避免每个方法都手写 8 个字段的全参构造。
+     */
+    private PlanningSessionResponse toResponse(PlanningSession session) {
+        return new PlanningSessionResponse(
+                session.getId(),
+                session.getTravelPlanId(),
+                // 会话状态
+                PlanningSessionStatus.valueOf(session.getStatus()),
+                // 原始需求
+                parseRequirement(session.getOriginalRequirement()),
+                // 用于前端展示的结构需求快照
+                parseRequirement(session.getCurrentRequirement()),
+                // 最新修订号
+                latestRevisionNo(session.getId()),
+                session.getCreatedAt(),
+                session.getUpdatedAt());
     }
 
     /**

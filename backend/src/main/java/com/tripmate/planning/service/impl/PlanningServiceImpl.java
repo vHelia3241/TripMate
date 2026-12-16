@@ -1,7 +1,12 @@
 package com.tripmate.planning.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.tripmate.common.exception.BusinessException;
 import com.tripmate.common.exception.ErrorCode;
+import com.tripmate.entity.ItineraryVersion;
+import com.tripmate.entity.PlanningRevision;
+import com.tripmate.mapper.ItineraryVersionMapper;
+import com.tripmate.mapper.PlanningRevisionMapper;
 import com.tripmate.planning.dto.*;
 import com.tripmate.planning.service.PlanningService;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +30,8 @@ import tools.jackson.databind.ObjectMapper;
 public class PlanningServiceImpl implements PlanningService {
 
     private final ObjectMapper objectMapper;
+    private final PlanningRevisionMapper planningRevisionMapper;
+    private final ItineraryVersionMapper itineraryVersionMapper;
 
     /**
      * 开启规划会话
@@ -105,5 +112,37 @@ public class PlanningServiceImpl implements PlanningService {
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "需求快照序列化失败");
         }
+    }
+
+    /**
+     * 取计划内最大 version_number；没有版本记录时返回 0。
+     */
+    private int latestVersionNumber(Long travelPlanId) {
+        ItineraryVersion last = itineraryVersionMapper.selectOne(
+                new QueryWrapper<ItineraryVersion>()
+                        // 只查属于这个计划的版本记录
+                        .eq("travel_plan_id", travelPlanId)
+                        // 按版本号从大到小排
+                        .orderByDesc("version_number")
+                        // 只拿第一条（就是最新版本）
+                        .last("LIMIT 1"));
+        // 没查到 / 版本号为空 → 返回 0，否则返回查到的版本号
+        return last == null || last.getVersionNumber() == null ? 0 : last.getVersionNumber();
+    }
+
+    /**
+     * 取会话内最大 revision_no；没有修订记录时返回 0。
+     */
+    private int latestRevisionNo(Long sessionId) {
+        PlanningRevision last = planningRevisionMapper.selectOne(
+                new QueryWrapper<PlanningRevision>()
+                        // 只查属于这个会话的修订记录
+                        .eq("session_id", sessionId)
+                        // 按修订号从大到小排
+                        .orderByDesc("revision_no")
+                        // 只拿第一条（就是最新修订）
+                        .last("LIMIT 1"));
+        // 没查到 / 修订号为空 → 返回 0，否则返回查到的修订号
+        return last == null || last.getRevisionNo() == null ? 0 : last.getRevisionNo();
     }
 }

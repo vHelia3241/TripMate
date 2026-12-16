@@ -98,6 +98,36 @@ public class PlanningServiceImpl implements PlanningService {
     }
 
     /**
+     * 校验草稿的天数序号是否连续：N 天必须是 1, 2, 3, ..., N。
+     */
+    public void validateDayContinuity(List<ItineraryDayDraft> days) {
+        if (days.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "行程草稿不能为空");
+        }
+        // 取序号：去重后再排序
+        List<Integer> dayNumbers = days.stream()
+                .map(ItineraryDayDraft::getDayNumber)  // 每个 day → 它的 dayNumber
+                .sorted()
+                .distinct()
+                .toList();
+        // 有重复 → 去重后数量变少
+        if (dayNumbers.size() != days.size()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "行程天数序号存在重复，dayNumber 不能重复");
+        }
+        // N 个不重复的正整数，最小值是 1、最大值是 N → 必然是 1..N
+        if (dayNumbers.get(0) != 1) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "行程天数序号必须从 1 开始");
+        }
+        if (dayNumbers.get(dayNumbers.size() - 1) != days.size()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "行程天数序号不连续，应为 1 到 " + days.size());
+        }
+    }
+
+    /**
      * 把规划会话实体装配成响应 DTO：解析需求快照、查最新修订号。
      * 集中在一处，避免每个方法都手写 8 个字段的全参构造。
      */

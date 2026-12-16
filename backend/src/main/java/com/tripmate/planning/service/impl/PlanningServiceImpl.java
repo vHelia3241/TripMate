@@ -3,6 +3,9 @@ package com.tripmate.planning.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.tripmate.common.exception.BusinessException;
 import com.tripmate.common.exception.ErrorCode;
+import com.tripmate.entity.Attraction;
+import com.tripmate.entity.ItineraryAttraction;
+import com.tripmate.entity.ItineraryDay;
 import com.tripmate.entity.ItineraryVersion;
 import com.tripmate.entity.PlanningRevision;
 import com.tripmate.entity.PlanningSession;
@@ -15,6 +18,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 规划会话业务实现
@@ -109,6 +115,44 @@ public class PlanningServiceImpl implements PlanningService {
                 latestRevisionNo(session.getId()),
                 session.getCreatedAt(),
                 session.getUpdatedAt());
+    }
+
+    /**
+     * 把正式版本实体装配成响应 DTO：每日行程按 dayNumber 组装，景点名称从校验时查到的结果取。
+     */
+    private ItineraryVersionResponse toVersionResponse(ItineraryVersion version,
+                                                       List<ItineraryDay> days,
+                                                       Map<Long, List<ItineraryAttraction>> attractionsByDayId,
+                                                       Map<Long, Attraction> attractions) {
+        List<ItineraryDayResponse> dayResponses = days.stream()
+                .map(day -> new ItineraryDayResponse(
+                        day.getId(),
+                        day.getDayNumber(),
+                        day.getTravelDate(),
+                        attractionsByDayId.getOrDefault(day.getId(), List.of()).stream()
+                                .map(attraction -> new ItineraryAttractionResponse(
+                                        attraction.getId(),
+                                        attraction.getAttractionId(),
+                                        attractions.get(attraction.getAttractionId()) == null
+                                                ? null
+                                                : attractions.get(attraction.getAttractionId()).getName(),
+                                        attraction.getSortOrder(),
+                                        attraction.getArrivalTime(),
+                                        attraction.getVisitDuration(),
+                                        attraction.getNotes()))
+                                .toList()))
+                .toList();
+
+        // 刚确认的版本就是计划当前使用的版本
+        return new ItineraryVersionResponse(
+                version.getId(),
+                version.getTravelPlanId(),
+                version.getVersionNumber(),
+                version.getSourceSessionId(),
+                version.getChangeReason(),
+                true,
+                dayResponses,
+                version.getCreatedAt());
     }
 
     /**

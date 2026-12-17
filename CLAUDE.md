@@ -49,6 +49,26 @@ TripMate 的核心业务流程：
 - 不引入不必要的微服务和复杂 Multi-Agent 架构。
 - 优先采用模块化单体架构，以明确的 Skill 职责和 Agent 编排实现业务协作。
 
+### 1.4 建议 MVP 范围
+
+为了先交付一个可实际运行、能走完核心闭环的最小产品，建议将第一阶段范围冻结为以下 MVP：
+
+- 注册 / 登录（已完成）。
+- 前端最小可用界面（Vue 3 + Element Plus）。
+- AI 规划单城市多日：需求分析 → 景点推荐 → 行程规划 → 业务校验 → 确认保存。
+- 旅行计划列表 / 详情（后端已完成，前端接入）。
+- 自然语言调整行程，以及版本查看 / 恢复。
+
+MVP 实现完成后，再按以下顺序推进后续能力：
+
+1. 目的地推荐。
+2. 偏好管理与个性化推荐。
+3. 足迹地图。
+4. 记忆相册。
+5. 地图 / 天气信息深化展示。
+
+MVP 边界之外的功能暂不实现，避免范围蔓延导致核心闭环迟迟无法交付。
+
 ---
 
 ## 2. 技术栈
@@ -582,7 +602,10 @@ Agent 应具备基础执行追踪能力。
 - 旅行计划模块 `/api/travel-plans`：分页列表、创建、详情、更新、删除均已实现，全部按当前用户隔离，访问他人计划统一返回 404。
 - 更新与删除使用单条 SQL 同时带 `user_id` 与 `id` 条件，以受影响行数判断结果，不存在先查后改的竞态。
 - 旅行计划接口测试覆盖：5 个接口的未认证 401、归属取自登录用户而非请求体、越权读写删 404、分页参数与路径参数边界、日期三态、预算可空与清空语义。
-- Planning 模块契约已定义：规划会话、需求修订、草稿确认、版本列表/详情/恢复的 DTO、Service 接口与 Controller 路由；Service 实现为骨架，核心逻辑待完成。
+- Planning 模块契约已定义：规划会话、需求修订、草稿确认、版本列表/详情/恢复的 DTO、Service 接口与 Controller 路由。
+- Planning 模块核心业务已实现：规划会话创建与查询、需求提交与修订记录、行程草稿业务校验与确认落库（生成新版本号、写入版本/每日行程/景点明细、更新 current_version_id）。
+- ItineraryVersionService 版本列表 listByPlan 已实现：先按 user_id + plan_id 校验计划归属，再分页查询版本并按 version_number 倒序、标记 current。
+- 版本详情 getVersion 与历史版本恢复 restore 仍为骨架，待实现。
 
 **当前代码结构（按实际源码）：**
 
@@ -597,7 +620,7 @@ Agent 应具备基础执行追踪能力。
 | com.tripmate.config | SecurityConfig、JwtProperties、PasswordConfig、MybatisPlusConfig |
 | com.tripmate.user | AuthController、UserService / UserServiceImpl、注册与登录 DTO |
 | com.tripmate.travelplan | TravelPlanController、TravelPlanService / TravelPlanServiceImpl、创建与更新请求 DTO、响应 DTO |
-| com.tripmate.planning | 会话与版本 Controller、PlanningService / ItineraryVersionService 接口及骨架实现、需求与版本 DTO、状态枚举 |
+| com.tripmate.planning | 会话与版本 Controller、PlanningService 已实现（会话/需求/草稿确认）、ItineraryVersionService 部分实现（版本列表）、需求与版本 DTO、状态枚举 |
 | com.tripmate.entity | 8 个数据库实体 |
 | com.tripmate.mapper | 8 个 MyBatis-Plus Mapper |
 
@@ -606,12 +629,9 @@ Agent 应具备基础执行追踪能力。
 以下功能已纳入产品目标或架构规划，但尚未完成实际实现：
 
 **旅行计划与规划业务**
-- 规划会话管理。
-- 旅行需求结构化管理。
-- 行程草稿管理。
-- 行程校验。
-- 用户确认和正式保存流程。
-- 旅行计划版本管理的完整业务逻辑，包括历史版本查看、恢复和并发控制。
+- 行程版本详情查询（getVersion）。
+- 历史版本恢复（restore）。
+- 版本并发控制（乐观锁或其他并发控制机制）。
 
 **Agent 与 Skill**
 - Spring AI 集成。

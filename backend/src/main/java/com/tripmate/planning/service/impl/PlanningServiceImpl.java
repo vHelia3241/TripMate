@@ -10,6 +10,7 @@ import com.tripmate.entity.ItineraryVersion;
 import com.tripmate.entity.PlanningRevision;
 import com.tripmate.entity.PlanningSession;
 import com.tripmate.entity.TravelPlan;
+import com.tripmate.mapper.AttractionMapper;
 import com.tripmate.mapper.ItineraryVersionMapper;
 import com.tripmate.mapper.PlanningRevisionMapper;
 import com.tripmate.planning.dto.*;
@@ -24,6 +25,8 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 规划会话业务实现
@@ -43,6 +46,7 @@ public class PlanningServiceImpl implements PlanningService {
     private final ObjectMapper objectMapper;
     private final PlanningRevisionMapper planningRevisionMapper;
     private final ItineraryVersionMapper itineraryVersionMapper;
+    private final AttractionMapper attractionMapper;
 
     /**
      * 开启规划会话
@@ -156,6 +160,42 @@ public class PlanningServiceImpl implements PlanningService {
                         "第 " + day.getDayNumber() + " 天的日期应为 " + expectedDate);
             }
         }
+    }
+
+    /* 判断景点存在 (attractionId)，返回 id -> 景点，供装配响应复用 */
+    public Map<Long, Attraction> validatePlacesExist(List<ItineraryDayDraft> days) {
+        // 1. 从草稿中提取所有 attractionId
+        List<Long> attractionIds = days.stream()
+                .map(ItineraryDayDraft::getAttractions)  // 每个 day → 它的景点列表
+                .flatMap(List::stream)                    // 把嵌套的 List 拍平
+                .map(ItineraryAttractionDraft::getAttractionId)  // 每个景点 → 它的ID
+                .distinct()
+                .toList();
+        if (attractionIds.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "行程草稿中没有景点");
+        }
+
+        // 2. 查这些 ID 在 attraction 表里是否真实存在【避免AI幻觉】
+        //    SQL: SELECT * FROM attraction WHERE id IN (id1, id2, ...) —— 返回的一定是"这些 ID 中真实存在的景点"
+        List<Attraction> existingAttractions = attractionMapper.selectBatchIds(attractionIds);
+
+        // 3. 数量对不上 → 有不存在的景点
+        if (existingAttractions.size() != attractionIds.size()) {
+            // 找出哪些 ID 不存在，给出友好提示
+            Set<Long> existingIds = existingAttractions.stream()
+                    .map(Attraction::getId)
+                    .collect(Collectors.toSet());
+
+            List<Long> missingIds = attractionIds.stream()
+                    .filter(id -> !existingIds.contains(id))
+                    .toList();
+
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "以下景点不存在：" + missingIds);
+        }
+        return existingAttractions.stream()
+                .collect(Collectors.toMap(Attraction::getId, attraction -> attraction));
     }
 
     /**

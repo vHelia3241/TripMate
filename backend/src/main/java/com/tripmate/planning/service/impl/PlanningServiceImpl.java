@@ -13,7 +13,10 @@ import com.tripmate.entity.TravelPlan;
 import com.tripmate.mapper.AttractionMapper;
 import com.tripmate.mapper.ItineraryVersionMapper;
 import com.tripmate.mapper.PlanningRevisionMapper;
+import com.tripmate.mapper.PlanningSessionMapper;
+import com.tripmate.mapper.TravelPlanMapper;
 import com.tripmate.planning.dto.*;
+import com.tripmate.planning.enums.PlanningChangeType;
 import com.tripmate.planning.enums.PlanningSessionStatus;
 import com.tripmate.planning.service.PlanningService;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +51,8 @@ public class PlanningServiceImpl implements PlanningService {
     private final PlanningRevisionMapper planningRevisionMapper;
     private final ItineraryVersionMapper itineraryVersionMapper;
     private final AttractionMapper attractionMapper;
+    private final PlanningSessionMapper planningSessionMapper;
+    private final TravelPlanMapper travelPlanMapper;
 
     /**
      * 开启规划会话
@@ -57,8 +63,48 @@ public class PlanningServiceImpl implements PlanningService {
     @Transactional
     @Override
     public PlanningSessionResponse startSession(Long userId, StartPlanningSessionRequest request) {
-        // TODO 待实现
-        return null;
+        // 1. 校验 travelPlanId 属于 userId，否则 404(直接用数据库‘WHERE id = ? AND user_id = ?’，一次查询同时满足两个条件)
+        TravelPlan travelPlan = travelPlanMapper.selectOne(
+                new QueryWrapper<TravelPlan>()
+                        .eq("id", request.getTravelPlanId())
+                        .eq("user_id", userId)
+        );
+        if (travelPlan == null){
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        // 2. 插入 planning_session（status=COLLECTING_REQUIREMENT，需求快照序列化后写入）q
+        // 把自然语言字符串塞进TravelRequirement的rawText字段
+        TravelRequirement initialRequirement = TravelRequirement.builder()
+                .rawText(request.getRawRequirement())  // 只有 rawText 有值，其他都是 null
+                .build();
+        // 序列化整个对象（而不是裸String）
+        String requirementSnapshot = serializeRequirement(initialRequirement);
+
+        PlanningSession planningSession = new PlanningSession();
+
+        planningSession.setUserId(userId);
+        planningSession.setTravelPlanId(request.getTravelPlanId());
+        planningSession.setStatus(PlanningSessionStatus.COLLECTING_REQUIREMENT.name());  // ← .name()
+        planningSession.setOriginalRequirement(requirementSnapshot);
+        planningSession.setCurrentRequirement(requirementSnapshot);
+        planningSession.setCreatedAt(LocalDateTime.now());
+        planningSession.setUpdatedAt(LocalDateTime.now());
+
+        planningSessionMapper.insert(planningSession);
+
+        // 3. 插入第 1 条 planning_revision（revisionNo=1，changeType=INITIAL）
+        PlanningRevision planningRevision = new PlanningRevision();
+        planningRevision.setSessionId(planningSession.getId());
+        planningRevision.setRevisionNo(1);
+        planningRevision.setChangeType(PlanningChangeType.INITIAL.name());
+        planningRevision.setUserInput(request.getRawRequirement());
+        planningRevision.setRequirementSnapshot(requirementSnapshot);
+        planningRevision.setCreatedAt(LocalDateTime.now());
+
+        planningRevisionMapper.insert(planningRevision);
+
+        // 4. 返回会话信息
+        return toResponse(planningSession);
     }
 
     /**

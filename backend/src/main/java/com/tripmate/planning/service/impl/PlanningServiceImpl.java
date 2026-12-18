@@ -198,6 +198,20 @@ public class PlanningServiceImpl implements PlanningService {
                 .collect(Collectors.toMap(Attraction::getId, attraction -> attraction));
     }
 
+    /* 判断单日排序不重复(sortOrder)：只看同一天内部，跨天重复是合法的 */
+    public void validateDailySort(List<ItineraryDayDraft> days) {
+        for (ItineraryDayDraft day : days) {
+            long distinctCount = day.getAttractions().stream()
+                    .map(ItineraryAttractionDraft::getSortOrder)
+                    .distinct()
+                    .count();
+            if (distinctCount != day.getAttractions().size()) {
+                throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                        "第 " + day.getDayNumber() + " 天的景点排序存在重复");
+            }
+        }
+    }
+
     /**
      * 把规划会话实体装配成响应 DTO：解析需求快照、查最新修订号。
      * 集中在一处，避免每个方法都手写 8 个字段的全参构造。

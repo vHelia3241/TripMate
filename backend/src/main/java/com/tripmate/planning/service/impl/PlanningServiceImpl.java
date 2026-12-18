@@ -9,6 +9,7 @@ import com.tripmate.entity.ItineraryDay;
 import com.tripmate.entity.ItineraryVersion;
 import com.tripmate.entity.PlanningRevision;
 import com.tripmate.entity.PlanningSession;
+import com.tripmate.entity.TravelPlan;
 import com.tripmate.mapper.ItineraryVersionMapper;
 import com.tripmate.mapper.PlanningRevisionMapper;
 import com.tripmate.planning.dto.*;
@@ -19,6 +20,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
@@ -124,6 +127,34 @@ public class PlanningServiceImpl implements PlanningService {
         if (dayNumbers.get(dayNumbers.size() - 1) != days.size()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST,
                     "行程天数序号不连续，应为 1 到 " + days.size());
+        }
+    }
+
+    /* 判断日期与计划起止日期一致(对比日期) */
+    public void validateDateRange(List<ItineraryDayDraft> days, TravelPlan travelPlan) {
+        LocalDate startDate = travelPlan.getStartDate();
+        LocalDate endDate = travelPlan.getEndDate();
+        if (startDate == null || endDate == null) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "旅行计划尚未设置起止日期");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "旅行计划的结束日期早于开始日期");
+        }
+        // 天数必须等于起止日期覆盖的自然日数量，防止中间跳天
+        long expectedDays = ChronoUnit.DAYS.between(startDate, endDate) + 1;
+        if (days.size() != expectedDays) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    "行程天数与计划起止日期不一致，应为 " + expectedDays + " 天");
+        }
+        // 校验第 n 天的日期是不是严格等于起始日期往后推 n-1 天，即 开始日期 + (dayNumber - 1)
+        for (ItineraryDayDraft day : days) {
+            LocalDate expectedDate = startDate.plusDays(day.getDayNumber() - 1L);
+            if (!expectedDate.equals(day.getTravelDate())) {
+                throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                        "第 " + day.getDayNumber() + " 天的日期应为 " + expectedDate);
+            }
         }
     }
 

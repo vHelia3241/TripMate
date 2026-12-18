@@ -116,8 +116,18 @@ public class PlanningServiceImpl implements PlanningService {
      */
     @Override
     public PlanningSessionResponse getSession(Long userId, Long sessionId) {
-        // TODO 待实现
-        return null;
+        // TODO 待实现：
+        // 1. 按 user_id + id 查询会话，查不到抛 404
+        PlanningSession planningSession = planningSessionMapper.selectOne(
+                new QueryWrapper<PlanningSession>()
+                        .eq("user_id", userId)
+                        .eq("id", sessionId)
+        );
+        if (planningSession == null){
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        // 2. 返回会话信息
+        return toResponse(planningSession);
     }
 
     /**

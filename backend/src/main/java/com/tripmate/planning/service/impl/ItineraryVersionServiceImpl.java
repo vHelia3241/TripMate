@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 版本查询与恢复业务实现
@@ -114,7 +115,18 @@ public class ItineraryVersionServiceImpl implements ItineraryVersionService {
      * @return 版本列表
      */
     public List<ItineraryVersionSummaryResponse> toItineraryVersionSummaryResponse(IPage<ItineraryVersion> result, Long currentVersionId, Map<Long, Integer> dayCountMap){
-        return null;
+        List<ItineraryVersionSummaryResponse> summaries = result.getRecords().stream()
+                .map(version -> new ItineraryVersionSummaryResponse(
+                        version.getId(),
+                        version.getVersionNumber(),
+                        version.getSourceSessionId(),
+                        version.getChangeReason(),
+                        Objects.equals(currentVersionId, version.getId()),
+                        dayCountMap.getOrDefault(version.getId(), 0),
+                        version.getCreatedAt()
+                ))
+                .toList();
+        return summaries;
     }
 
 

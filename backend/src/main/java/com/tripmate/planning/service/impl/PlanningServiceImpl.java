@@ -29,6 +29,9 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -55,6 +58,8 @@ public class PlanningServiceImpl implements PlanningService {
     private final AttractionMapper attractionMapper;
     private final PlanningSessionMapper planningSessionMapper;
     private final TravelPlanMapper travelPlanMapper;
+    private final ItineraryDayMapper itineraryDayMapper;
+    private final ItineraryAttractionMapper itineraryAttractionMapper;
 
     /**
      * 开启规划会话
@@ -190,8 +195,84 @@ public class PlanningServiceImpl implements PlanningService {
     @Transactional
     @Override
     public ItineraryVersionResponse confirm(Long userId, Long sessionId, ConfirmItineraryRequest request) {
-        // TODO 待实现
-        return null;
+        // 1. 会话归属与关联计划归属：查询条件同时带 user_id，查不到统一 404
+        PlanningSession planningSession = planningSessionMapper.selectOne(
+                new QueryWrapper<PlanningSession>()
+                        .eq("id", sessionId)
+                        .eq("user_id", userId));
+        if (planningSession == null || planningSession.getTravelPlanId() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        TravelPlan travelPlan = travelPlanMapper.selectOne(
+                new QueryWrapper<TravelPlan>()
+                        .eq("id", planningSession.getTravelPlanId())
+                        .eq("user_id", userId));
+        if (travelPlan == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+
+        // 2. 校验草稿：天数连续、日期与计划起止日期一致、景点存在、单日排序不重复
+        List<ItineraryDayDraft> days = request.getDays();
+        validateDayContinuity(days);
+        validateDateRange(days, travelPlan);
+        Map<Long, Attraction> attractions = validatePlacesExist(days);
+        validateDailySort(days);
+
+        // 3. 事务内生成版本号（计划内最大值 +1），写入版本、每日行程、景点明细
+        int versionNumber = latestVersionNumber(travelPlan.getId()) + 1;
+
+        String changeReason = request.getChangeReason();
+        if (changeReason == null || changeReason.isBlank()) {
+            changeReason = "确认行程草稿生成 V" + versionNumber;
+        }
+
+        ItineraryVersion itineraryVersion = new ItineraryVersion();
+        itineraryVersion.setTravelPlanId(travelPlan.getId());
+        itineraryVersion.setSourceSessionId(sessionId);
+        itineraryVersion.setChangeReason(changeReason);
+        itineraryVersion.setVersionNumber(versionNumber);
+        itineraryVersion.setCreatedAt(LocalDateTime.now());
+        itineraryVersionMapper.insert(itineraryVersion);
+
+        // 草稿数据入库
+        List<ItineraryDay> savedDays = new ArrayList<>();
+        Map<Long, List<ItineraryAttraction>> attractionsByDayId = new LinkedHashMap<>();
+
+        for (ItineraryDayDraft dayDraft : days.stream()
+                .sorted(Comparator.comparing(ItineraryDayDraft::getDayNumber))
+                .toList()) {
+            ItineraryDay day = new ItineraryDay();
+            day.setVersionId(itineraryVersion.getId());
+            day.setDayNumber(dayDraft.getDayNumber());
+            day.setTravelDate(dayDraft.getTravelDate());
+            itineraryDayMapper.insert(day);
+            savedDays.add(day);
+
+            List<ItineraryAttraction> savedAttractions = new ArrayList<>();
+            for (ItineraryAttractionDraft attractionDraft : dayDraft.getAttractions()) {
+                ItineraryAttraction attraction = new ItineraryAttraction();
+                attraction.setDayId(day.getId());
+                attraction.setAttractionId(attractionDraft.getAttractionId());
+                attraction.setSortOrder(attractionDraft.getSortOrder());
+                attraction.setArrivalTime(attractionDraft.getArrivalTime());
+                attraction.setVisitDuration(attractionDraft.getVisitDuration());
+                attraction.setNotes(attractionDraft.getNotes());
+                itineraryAttractionMapper.insert(attraction);
+                savedAttractions.add(attraction);
+            }
+            attractionsByDayId.put(day.getId(), savedAttractions);
+        }
+
+        // 4. 更新 travel_plan.current_version_id 、规划会话状态为 CONFIRMED
+        travelPlan.setCurrentVersionId(itineraryVersion.getId());
+        travelPlanMapper.updateById(travelPlan);
+
+        planningSession.setStatus(PlanningSessionStatus.CONFIRMED.name());
+        planningSession.setUpdatedAt(LocalDateTime.now());
+        planningSessionMapper.updateById(planningSession);
+
+        // 5. 返回版本信息
+        return toVersionResponse(itineraryVersion, savedDays, attractionsByDayId, attractions);
     }
 
     /**

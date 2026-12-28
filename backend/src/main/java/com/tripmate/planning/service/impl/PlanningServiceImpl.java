@@ -11,6 +11,8 @@ import com.tripmate.entity.PlanningRevision;
 import com.tripmate.entity.PlanningSession;
 import com.tripmate.entity.TravelPlan;
 import com.tripmate.mapper.AttractionMapper;
+import com.tripmate.mapper.ItineraryAttractionMapper;
+import com.tripmate.mapper.ItineraryDayMapper;
 import com.tripmate.mapper.ItineraryVersionMapper;
 import com.tripmate.mapper.PlanningRevisionMapper;
 import com.tripmate.mapper.PlanningSessionMapper;
@@ -141,8 +143,40 @@ public class PlanningServiceImpl implements PlanningService {
     @Transactional
     @Override
     public PlanningSessionResponse submitRequirement(Long userId, Long sessionId, SubmitRequirementRequest request) {
-        // TODO 待实现
-        return null;
+        // 1. 校验会话归属，否则 404
+        PlanningSession planningSession = planningSessionMapper.selectOne(
+                new QueryWrapper<PlanningSession>()
+                        .eq("id", sessionId)
+                        .eq("user_id", userId));
+        if (planningSession == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        // 序列化
+        TravelRequirement initialRequirement = TravelRequirement.builder()
+                .rawText(request.getRawRequirement())
+                .build();
+        String requirementSnapshot = serializeRequirement(initialRequirement);
+
+        // 2. 事务内取会话内最大 revision_no + 1，插入 ADJUSTMENT 修订记录
+        Integer newRevisionNo = latestRevisionNo(sessionId) + 1;
+
+        PlanningRevision planningRevision = new PlanningRevision();
+
+        planningRevision.setSessionId(sessionId);
+        planningRevision.setRevisionNo(newRevisionNo);
+        planningRevision.setChangeType(PlanningChangeType.ADJUSTMENT.name());
+        planningRevision.setUserInput(request.getRawRequirement());
+        planningRevision.setRequirementSnapshot(requirementSnapshot);
+        planningRevision.setCreatedAt(LocalDateTime.now());
+        planningRevisionMapper.insert(planningRevision);
+
+        // 3. 更新会话 current_requirement 与 updated_at
+        planningSession.setCurrentRequirement(requirementSnapshot);
+        planningSession.setUpdatedAt(LocalDateTime.now());
+        planningSessionMapper.updateById(planningSession);
+
+        // 4. 返回会话信息
+        return toResponse(planningSession);
     }
 
     /**

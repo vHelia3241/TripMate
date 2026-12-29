@@ -12,17 +12,22 @@ import com.tripmate.mapper.ItineraryAttractionMapper;
 import com.tripmate.mapper.ItineraryDayMapper;
 import com.tripmate.mapper.ItineraryVersionMapper;
 import com.tripmate.mapper.TravelPlanMapper;
+import com.tripmate.planning.dto.ItineraryAttractionResponse;
+import com.tripmate.planning.dto.ItineraryDayResponse;
 import com.tripmate.planning.dto.ItineraryVersionResponse;
 import com.tripmate.planning.dto.ItineraryVersionSummaryResponse;
 import com.tripmate.planning.dto.RestoreVersionRequest;
 import com.tripmate.planning.service.ItineraryVersionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * 版本查询与恢复业务实现
@@ -140,8 +145,90 @@ public class ItineraryVersionServiceImpl implements ItineraryVersionService {
      */
     @Override
     public ItineraryVersionResponse getVersion(Long userId, Long planId, Long versionId) {
-        // TODO 待实现：校验计划归属 → 按 travel_plan_id + version_id 查版本 → 组装每日行程与景点名称
-        return null;
+        // 1.校验计划归属
+        TravelPlan travelPlan = travelPlanMapper.selectOne(
+                new QueryWrapper<TravelPlan>()
+                        .eq("id", planId)
+                        .eq("user_id", userId)
+        );
+        if (travelPlan == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+
+        // 2.校验版本属于这个计划
+        ItineraryVersion version = itineraryVersionMapper.selectOne(
+                new QueryWrapper<ItineraryVersion>()
+                        .eq("travel_plan_id", planId)
+                        .eq("id", versionId)
+        );
+        if (version == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+
+        // 3.查这个版本的所有天
+        List<ItineraryDay> days = itineraryDayMapper.selectList(
+                new QueryWrapper<ItineraryDay>()
+                        .eq("version_id", versionId)
+                        .orderByAsc("day_number")
+        );
+
+        // 4.一次查出所有天的景点明细， 避免按天循环查询（N+1）
+        // 若该版本下没有天是合法的（空行程），后续空集合短路即可，不抛异常
+        List<Long> dayIds = days.stream().map(ItineraryDay::getId).toList();
+
+        // SELECT * FROM itinerary_attraction WHERE day_id IN (...) ORDER BY sort_order
+        List<ItineraryAttraction> attractionRows = dayIds.isEmpty()
+                ? List.of()
+                : itineraryAttractionMapper.selectList(
+                        new QueryWrapper<ItineraryAttraction>()
+                                .in("day_id", dayIds)
+                                .orderByAsc("sort_order"));
+
+        // 5.按天分组 + 查景点名字
+        Map<Long, List<ItineraryAttraction>> attractionsByDayId = attractionRows.stream()
+                .collect(Collectors.groupingBy(ItineraryAttraction::getDayId));
+
+        // 收集去重后的景点ID：SELECT * FROM attraction WHERE id IN (...)
+        List<Long> attractionIds = attractionRows.stream()
+                .map(ItineraryAttraction::getAttractionId)
+                .distinct()
+                .toList();
+        // 景点对象
+        Map<Long, Attraction> attractionMap = attractionIds.isEmpty()
+                ? Map.of()
+                : attractionMapper.selectBatchIds(attractionIds).stream()
+                        .collect(Collectors.toMap(Attraction::getId, a -> a));
+
+        // 6.装配：版本 → 每天 → 每个景点（名称从 attractionMap 取）
+        List<ItineraryDayResponse> dayResponses = days.stream()
+                .map(day -> new ItineraryDayResponse(
+                        day.getId(),
+                        day.getDayNumber(),
+                        day.getTravelDate(),
+                        attractionsByDayId.getOrDefault(day.getId(), List.of()).stream()
+                                .map(attr -> new ItineraryAttractionResponse(
+                                        attr.getId(),
+                                        attr.getAttractionId(),
+                                        attractionMap.get(attr.getAttractionId()) == null
+                                                ? null
+                                                : attractionMap.get(attr.getAttractionId()).getName(),
+                                        attr.getSortOrder(),
+                                        attr.getArrivalTime(),
+                                        attr.getVisitDuration(),
+                                        attr.getNotes()))
+                                .toList()))
+                .toList();
+
+        return new ItineraryVersionResponse(
+                version.getId(),
+                version.getTravelPlanId(),
+                version.getVersionNumber(),
+                version.getSourceSessionId(),
+                version.getChangeReason(),
+                // 是否当前版本：与 travel_plan.current_version_id 比较
+                Objects.equals(travelPlan.getCurrentVersionId(), version.getId()),
+                dayResponses,
+                version.getCreatedAt());
     }
 
     /**

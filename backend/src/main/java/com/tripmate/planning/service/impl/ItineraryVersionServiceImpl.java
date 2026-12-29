@@ -240,13 +240,99 @@ public class ItineraryVersionServiceImpl implements ItineraryVersionService {
      * @param request   恢复原因，可为空
      * @return
      */
+    @Transactional
     @Override
     public ItineraryVersionResponse restore(Long userId, Long planId, Long versionId, RestoreVersionRequest request) {
-        // TODO 待实现：
         // 1. 校验计划归属与版本归属
-        // 2. 事务内复制目标版本的每日行程与景点明细，生成新版本号
-        // 3. source_session_id 置空，change_reason 记录恢复来源
-        // 4. 更新 travel_plan.current_version_id
-        throw new UnsupportedOperationException("待实现：恢复历史版本");
+        TravelPlan travelPlan = travelPlanMapper.selectOne(
+                new QueryWrapper<TravelPlan>()
+                        .eq("id", planId)
+                        .eq("user_id", userId)
+        );
+        if (travelPlan == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+
+        ItineraryVersion version = itineraryVersionMapper.selectOne(
+                new QueryWrapper<ItineraryVersion>()
+                        .eq("travel_plan_id", planId)
+                        .eq("id", versionId)
+        );
+        if (version == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+
+        // 2.创建新版本
+        ItineraryVersion newVersion = new ItineraryVersion();
+        newVersion.setTravelPlanId(travelPlan.getId());
+        newVersion.setSourceSessionId(null);
+        newVersion.setCreatedAt(LocalDateTime.now());
+        ItineraryVersion lastVersion = itineraryVersionMapper.selectOne(
+                new QueryWrapper<ItineraryVersion>()
+                        .eq("travel_plan_id", planId)
+                        .orderByDesc("version_number")
+                        .last("limit 1")
+        );
+        if (lastVersion == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        } else {
+            newVersion.setVersionNumber(lastVersion.getVersionNumber()+1);
+        }
+        if (request == null || request.getChangeReason() == null) {
+            newVersion.setChangeReason(null);
+        } else {
+            newVersion.setChangeReason(request.getChangeReason());
+        }
+        // 更新数据库
+        itineraryVersionMapper.insert(newVersion);
+
+        // 3.拿到需要复制的原始数据_每日行程和景点
+        List<ItineraryDay> days = itineraryDayMapper.selectList(
+                new QueryWrapper<ItineraryDay>()
+                        .eq("version_id", versionId)
+                        .orderByAsc("day_number")
+        );
+
+        List<Long> dayIds = days.stream()
+                .map(ItineraryDay::getId)
+                .toList();
+        List<ItineraryAttraction> attractions = dayIds.isEmpty()
+                ? List.of()
+                : itineraryAttractionMapper.selectList(
+                new QueryWrapper<ItineraryAttraction>()
+                        .in("day_id", dayIds)
+        );
+
+        // 4.复制真实数据_每日行程和景点
+        Map<Long, Long> dayIdMap = new HashMap<>();
+        days.forEach(day -> {
+            ItineraryDay newDay = new ItineraryDay();
+            newDay.setVersionId(newVersion.getId());
+            newDay.setDayNumber(day.getDayNumber());
+            newDay.setTravelDate(day.getTravelDate());
+
+            itineraryDayMapper.insert(newDay);
+
+            // 映射原始 ID 到新 ID
+            dayIdMap.put(day.getId(), newDay.getId());
+        });
+
+        attractions.forEach(attr ->{
+            ItineraryAttraction newAttraction = new ItineraryAttraction();
+            newAttraction.setDayId(dayIdMap.get(attr.getDayId()));
+            newAttraction.setAttractionId(attr.getAttractionId());
+            newAttraction.setSortOrder(attr.getSortOrder());
+            newAttraction.setArrivalTime(attr.getArrivalTime());
+            newAttraction.setVisitDuration(attr.getVisitDuration());
+            newAttraction.setNotes(attr.getNotes());
+            itineraryAttractionMapper.insert(newAttraction);
+        });
+
+        // 5.更新旅行计划当前版本
+        travelPlan.setCurrentVersionId(newVersion.getId());
+        travelPlanMapper.updateById(travelPlan);
+
+        // 6.返回新版本详情
+        return getVersion(userId, planId, newVersion.getId());
     }
 }

@@ -1,64 +1,87 @@
 # TripMate
 
-> 面向普通游客的 **AI 智能旅行规划助手**：用自然语言说清需求，AI 结合真实地点、天气等外部数据生成结构化行程草稿，经业务校验与用户确认后，沉淀为可调整、可追溯版本的正式旅行计划。
+> **AI 智能旅行规划与足迹记录助手**——前后端分离的 Web 应用，面向普通游客，第一阶段主要面向中国大陆用户，支持单城市深度游。
+>
+> 用户通过自然语言提交旅行需求，系统完成需求分析、景点推荐与行程规划，生成行程草稿；经 Java 业务校验与用户确认后，成为正式旅行计划，后续调整以版本方式保留与恢复。
 
 <p>
   <img src="https://img.shields.io/badge/Java-21-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="Java 21">
-  <img src="https://img.shields.io/badge/Spring_Boot-4.2-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot">
+  <img src="https://img.shields.io/badge/Spring_Boot-4.2.0-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 4.2.0">
   <img src="https://img.shields.io/badge/Spring_AI-6DB33F?style=flat-square&logo=spring&logoColor=white" alt="Spring AI">
-  <img src="https://img.shields.io/badge/MyBatis--Plus-3.5-009688?style=flat-square" alt="MyBatis-Plus">
+  <img src="https://img.shields.io/badge/DeepSeek-API-4D6BFE?style=flat-square" alt="DeepSeek">
+  <img src="https://img.shields.io/badge/MyBatis--Plus-3.5.18-009688?style=flat-square" alt="MyBatis-Plus">
   <img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL">
   <img src="https://img.shields.io/badge/Vue_3-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3">
   <img src="https://img.shields.io/badge/status-开发中-orange?style=flat-square" alt="开发中">
 </p>
 
-## 为什么做这个项目
+## 核心功能
 
-普通 AI 聊天式旅行规划有三个问题：产出是一段看完即弃的文本、事实信息（开放时间/价格/距离）可能由模型编造、改一次就要重新对话。TripMate 把这条链路产品化：
+| 功能 | 说明 | 状态 |
+|---|---|---|
+| 账号与数据隔离 | 注册/登录、JWT 鉴权、旅行计划按用户隔离 | ✅ 已实现 |
+| 旅行计划管理 | 计划列表、创建、详情、更新、删除 | ✅ 后端已实现 |
+| AI 旅行规划 | 自然语言需求 → 需求分析（必要时追问）→ 景点推荐 → 单城市多日行程草稿 | 🚧 开发中 |
+| 行程调整与版本管理 | 自然语言修改行程生成新草稿，确认后生成新版本，历史可查看、可恢复 | 🚧 开发中 |
+| 目的地推荐 | 按出发城市、可支配时间与预算给出候选目的地及理由，选定后再进入规划 | 📋 MVP 后 |
+| 个性化推荐 | 结合用户主动提供或确认的旅行偏好与外部实时信息推荐景点与行程 | 📋 MVP 后 |
+| 旅行足迹地图 | 记录到访城市与省份，支持省份点亮与地图展示 | 📋 MVP 后 |
+| 旅行记忆相册 | 记录旅行照片与文字，逐步完善旅行记忆 | 📋 MVP 后 |
 
-- **AI 提议**：需求分析、景点推荐、行程规划、行程调整四个职责独立的 Skill，由单 Agent 编排；
-- **系统校验**：日期/天数、景点数量、预算等确定性规则由 Java 业务层判定，不交给大模型；
-- **用户确认**：AI 产出先是标注清楚的草稿，确认后才成为正式计划，绝不直接覆盖；
-- **版本可追溯**：每次调整生成新版本，历史可查看、可恢复，恢复本身也生成新版本。
-
-## 核心闭环
+## 核心业务闭环
 
 ```mermaid
 flowchart LR
-    A[自然语言需求] --> B[需求分析<br/>缺失/冲突则追问]
+    A[用户需求输入] --> B[需求分析<br/>缺失/冲突则追问]
     B --> C[景点推荐<br/>偏好 + 外部实时信息]
     C --> D[行程规划<br/>生成草稿]
     D --> E[Java 业务校验]
     E --> F{用户确认}
     F -->|提出修改| D
-    F -->|确认| G[正式计划 · 新版本]
+    F -->|确认| G[正式保存 · 新版本]
     G -->|自然语言调整| D
+    G --> H[个性化推荐]
 ```
 
-## 功能规划
+## 架构设计
 
-| 功能 | 说明 | 状态 |
-|---|---|---|
-| 账号与数据隔离 | 注册/登录、JWT 鉴权、计划按用户隔离（越权统一 404） | ✅ 已实现 |
-| 旅行计划管理 | 分页列表、创建、详情、更新、删除 | ✅ 已实现 |
-| AI 旅行规划 | 自然语言需求 → 单城市多日行程草稿（需求分析/景点推荐/行程规划 Skill） | 🚧 开发中 |
-| 行程调整与版本 | 自然语言调整生成新草稿，确认后生成新版本，历史可看可恢复 | 🚧 契约已定义 |
-| 目的地推荐 | 不确定去哪时，按出发城市/时间/预算推荐候选目的地 | 📋 规划中 |
-| 个性化推荐 | 基于用户主动提供或确认的偏好推荐（可查/改/删） | 📋 规划中 |
-| 旅行足迹与相册 | 城市/省份点亮地图、照片与文字记忆 | 📋 规划中 |
+模块化单体架构，单 Agent 编排多个职责明确的 Skill，不引入不必要的微服务与复杂 Multi-Agent：
 
-> 第一阶段只支持中国大陆单城市深度游。MVP 以「规划 → 确认 → 调整 → 版本」闭环优先。
+| 组件 | 职责 |
+|---|---|
+| Skill | 具体专业任务：需求分析、景点推荐、行程规划、行程调整 |
+| `TravelAgentService` | Skill 调用与流程编排 |
+| MCP | 外部工具接入（地图、天气等实时信息） |
+| `PlanningService` | 业务流程、数据校验与持久化 |
+| Java 业务层 | 确定性规则：业务校验、预算计算、权限判断、数据一致性 |
+
+职责边界：**AI** 负责需求理解、景点推荐、规划建议与行程调整；**Java 后端**负责业务规则、数据校验、预算计算、权限判断和数据持久化。用户确认前，AI 生成的行程仅作为草稿，不直接覆盖正式计划。
 
 ## 技术栈
 
 | 类别 | 技术 |
 |---|---|
-| 后端 | Java 21 · Spring Boot 4.2 · Spring AI · MyBatis-Plus · Spring Security / JWT |
-| 数据库 | MySQL 8.0（utf8mb4） |
-| 大模型 | DeepSeek API（计划接入） |
-| 外部信息 | MCP 工具接入 · 高德地图 · 和风天气（计划接入） |
-| 前端 | Vue 3 + TypeScript + Vite + Element Plus（规划中） |
-| 架构 | 模块化单体 · 单 Agent 编排多 Skill · 草稿/正式双态 · 双版本体系（计划版本 / Agent 配置版本） |
+| 后端语言 | Java 21 |
+| 后端框架 | Spring Boot 4.2.0 |
+| AI 框架 | Spring AI |
+| 大语言模型 | DeepSeek API |
+| ORM | MyBatis-Plus 3.5.18.1（唯一 ORM） |
+| 数据库 | MySQL 8.0.12 |
+| 缓存 | Redis（按需接入） |
+| 前端框架 | Vue 3 + TypeScript + Vite |
+| UI 组件库 | Element Plus |
+| AI 工具协议 | MCP |
+| 地图服务 | 高德地图（计划接入） |
+| 天气服务 | 和风天气（计划接入） |
+| 构建工具 | Maven |
+| 部署 | Docker（计划接入） |
+
+## 产品原则
+
+1. **草稿与正式分离**：未经用户确认的 AI 产出不进入正式数据，目的地推荐未被采纳前不生成计划；
+2. **确定性规则归 Java**：预算计算、权限与数据校验不交给大模型；预算允许为空（待估算），不用 0 或编造数字占位；
+3. **偏好只认用户确认**：偏好可查看、修改、删除，不凭一次行为认定长期偏好；
+4. **克制架构**：模块化单体 + 单 Agent 编排多 Skill。
 
 ## 项目结构
 
@@ -94,14 +117,6 @@ mvn spring-boot:run
 curl http://localhost:8080/api/health
 # TripMate backend is running!
 ```
-
-## 设计原则
-
-1. **事实不靠模型编造**：开放时间、价格、位置等来自外部数据源并二次校验；
-2. **确定性规则归 Java**：预算计算、权限、数据校验不交给大模型；
-3. **草稿与正式分离**：未经用户确认的 AI 产出不进入正式数据；
-4. **偏好只认用户确认**：不凭一次行为认定长期偏好，且可查看、修改、删除；
-5. **克制架构**：不引入不必要的微服务与复杂 Multi-Agent。
 
 ## 文档
 

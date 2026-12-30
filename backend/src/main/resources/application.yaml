@@ -10,6 +10,31 @@ spring:
     url: jdbc:mysql://localhost:3306/tripmate?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai
     driver-class-name: com.mysql.cj.jdbc.Driver
 
+  # 大模型调用配置：密钥只从环境变量读取，仓库内不保留真实 Key
+  ai:
+    deepseek:
+      # 未配置 Key 时使用占位值，保证应用可以正常启动（如未接 AI 的接口仍可用）；
+      # 真正调用模型时由 AiChatClient 统一转成 503，而不是让启动阶段直接失败
+      api-key: ${DEEPSEEK_API_KEY:not-configured}
+      base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+      chat:
+        model: ${DEEPSEEK_CHAT_MODEL:deepseek-chat}
+        temperature: 0.3
+    retry:
+      # 默认为 10 次，对聊天接口过长，会长时间占住请求线程，这里收紧到 2 次
+      max-attempts: 2
+      on-client-errors: false
+      backoff:
+        initial-interval: 1s
+        max-interval: 4s
+        multiplier: 2
+
+  # 模型调用的 HTTP 超时：连接快速失败，读超时给足生成时间
+  http:
+    clients:
+      connect-timeout: 5s
+      read-timeout: 60s
+
 server:
   port: 8080
 

@@ -274,15 +274,17 @@ public class ItineraryVersionServiceImpl implements ItineraryVersionService {
                         .last("limit 1")
         );
         if (lastVersion == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND);
-        } else {
-            newVersion.setVersionNumber(lastVersion.getVersionNumber()+1);
+            // 要恢复的目标版本已存在，说明计划下至少有一个版本；走到这里属于数据不一致
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "版本数据异常：计划下没有任何版本");
         }
-        if (request == null || request.getChangeReason() == null) {
-            newVersion.setChangeReason(null);
-        } else {
-            newVersion.setChangeReason(request.getChangeReason());
+        newVersion.setVersionNumber(lastVersion.getVersionNumber() + 1);
+
+        // 恢复原因必须落下痕迹：用户没填时由服务端生成默认说明
+        String changeReason = request.getChangeReason();
+        if (changeReason == null || changeReason.isBlank()) {
+            changeReason = "恢复自 V" + version.getVersionNumber();
         }
+        newVersion.setChangeReason(changeReason);
         // 更新数据库
         itineraryVersionMapper.insert(newVersion);
 

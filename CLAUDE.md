@@ -598,7 +598,9 @@ Agent 应具备基础执行追踪能力。
 - 旅行计划模块 `/api/travel-plans`：分页列表、创建、详情、更新、删除均已实现，全部按当前用户隔离，访问他人计划统一返回 404。
 - 更新与删除使用单条 SQL 同时带 `user_id` 与 `id` 条件，以受影响行数判断结果，不存在先查后改的竞态。
 - 旅行计划接口测试覆盖：5 个接口的未认证 401、归属取自登录用户而非请求体、越权读写删 404、分页参数与路径参数边界、日期三态、预算可空与清空语义。
-- Planning 模块契约已定义：规划会话、需求修订、草稿确认、版本列表/详情/恢复的 DTO、Service 接口与 Controller 路由；Service 实现为骨架，核心逻辑待完成。
+- Planning 模块已实现：会话开启与查询、需求提交与修订记录（`planning_revision` 递增）、草稿确认（4 项确定性校验 + 单事务落库）、版本列表/详情/恢复（恢复生成新版本，不覆盖历史）。
+- 草稿按设计不落库：AI/前端生成草稿后随确认请求整份提交，后端只在用户确认时写入正式版本。
+- 规划接口测试覆盖：会话与计划越权 404、修订号递增与原始需求不可覆盖、草稿校验全部分支（天数连续、日期对齐、景点存在、单日排序唯一）、确认后计划当前版本更新、版本列表倒序与天数统计、恢复生成新版本且历史保留。
 
 **当前代码结构（按实际源码）：**
 
@@ -613,7 +615,7 @@ Agent 应具备基础执行追踪能力。
 | com.tripmate.config | SecurityConfig、JwtProperties、PasswordConfig、MybatisPlusConfig |
 | com.tripmate.user | AuthController、UserService / UserServiceImpl、注册与登录 DTO |
 | com.tripmate.travelplan | TravelPlanController、TravelPlanService / TravelPlanServiceImpl、创建与更新请求 DTO、响应 DTO |
-| com.tripmate.planning | 会话与版本 Controller、PlanningService / ItineraryVersionService 接口及骨架实现、需求与版本 DTO、状态枚举 |
+| com.tripmate.planning | 会话与版本 Controller、PlanningService / ItineraryVersionService 接口及实现、需求与版本 DTO、状态枚举 |
 | com.tripmate.entity | 8 个数据库实体 |
 | com.tripmate.mapper | 8 个 MyBatis-Plus Mapper |
 
@@ -622,12 +624,9 @@ Agent 应具备基础执行追踪能力。
 以下功能已纳入产品目标或架构规划，但尚未完成实际实现：
 
 **旅行计划与规划业务**
-- 规划会话管理。
-- 旅行需求结构化管理。
-- 行程草稿管理。
-- 行程校验。
-- 用户确认和正式保存流程。
-- 旅行计划版本管理的完整业务逻辑，包括历史版本查看、恢复和并发控制。
+- 行程草稿持久化：当前按设计不落库，草稿只在确认请求中整份传递，没有草稿暂存与查询接口。
+- 景点数据写入入口：`attraction` 表暂无落库服务，确认草稿前需要先有景点数据。
+- 版本号/修订号的并发控制：依赖唯一索引兜底，现有测试为单线程用例，未模拟真实并发。
 
 **Agent 与 Skill**
 - Spring AI 集成。
@@ -663,13 +662,7 @@ Agent 应具备基础执行追踪能力。
 
 **重要说明：**
 
-- 数据库中已经存在 ItineraryVersion、PlanningSession、Pla- 规划会话管理。
-- 旅行需求结构化管理。
-- 行程草稿管理。
-- 行程校验。
-- 用户确认和正式保存流程。
-- 旅行计划版本管理的完整业务逻辑，包括历史版本查看、恢复和并发控制。
-代码实现为准。
+- 数据库表结构与实体已就绪（8 张表、8 个实体），业务代码以实际实现为准。
 - 以上状态应随着实际开发进度更新，不得将计划中的功能描述为已经实现。
 
 ---

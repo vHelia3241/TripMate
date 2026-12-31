@@ -557,6 +557,7 @@ class PlanningSessionControllerTest {
     private Attraction insertAttraction(String name, String poiId) {
         Attraction attraction = new Attraction();
         attraction.setName(name);
+        attraction.setCity("杭州");
         attraction.setAddress("杭州市西湖区");
         attraction.setLongitude(new BigDecimal("120.155070"));
         attraction.setLatitude(new BigDecimal("30.274085"));

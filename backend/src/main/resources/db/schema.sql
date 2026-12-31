@@ -26,6 +26,7 @@ CREATE TABLE users (
 CREATE TABLE attraction (
   id               BIGINT        NOT NULL AUTO_INCREMENT,
   name             VARCHAR(255)  NOT NULL COMMENT '景点名称',
+  city             VARCHAR(50)   NOT NULL COMMENT '所属城市，推荐时按城市筛选候选景点',
   address          VARCHAR(500)  DEFAULT NULL COMMENT '景点详细地址',
   longitude        DECIMAL(10, 6) NOT NULL COMMENT '经度',
   latitude         DECIMAL(9, 6)  NOT NULL COMMENT '纬度',
@@ -105,6 +106,7 @@ CREATE TABLE planning_revision (
 CREATE UNIQUE INDEX uk_users_username ON users (username);
 
 CREATE UNIQUE INDEX uk_provider_poi ON attraction (provider, provider_poi_id);
+CREATE INDEX idx_attraction_city ON attraction (city);
 
 CREATE INDEX idx_travel_plan_user_id ON travel_plan (user_id);
 CREATE INDEX idx_travel_plan_current_version_id ON travel_plan (current_version_id);

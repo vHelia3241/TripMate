@@ -13,6 +13,7 @@ public class Attraction {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String name;
+    private String city;
     private String address;
     private BigDecimal longitude;
     private BigDecimal latitude;

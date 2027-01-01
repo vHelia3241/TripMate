@@ -42,6 +42,15 @@
    | `SPRING_PROFILES_ACTIVE` | 激活的 profile，默认 `local` |
    | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | 数据库连接 |
    | `JWT_SECRET` | JWT 签名密钥，生产环境必须设置 |
+   | `DEEPSEEK_API_KEY` | DeepSeek API Key，不设置时应用仍可启动，但调用模型的接口会返回 503 |
+   | `DEEPSEEK_BASE_URL` | DeepSeek 接口地址，默认 `https://api.deepseek.com` |
+   | `DEEPSEEK_CHAT_MODEL` | 使用的模型名，默认 `deepseek-chat` |
+
+   DeepSeek Key 只通过环境变量注入，不要写进任何被 Git 跟踪的配置文件。PowerShell 下临时设置：
+
+   ```powershell
+   $env:DEEPSEEK_API_KEY="你的 Key"
+   ```
 
 ## 2.1 已有库升级
 
@@ -52,6 +61,22 @@ mysql -u root -p tripmate < backend/src/main/resources/db/migration/20261211_pla
 ```
 
 迁移内容：需求快照字段改为 TEXT 存 JSON 文本、版本表允许 `source_session_id` 为空并新增 `change_reason`、同一会话允许多版本、删除计划/用户时级联删除会话与版本。
+
+attraction 表新增 `city` 字段的迁移（旧库执行一次）：
+
+```bash
+mysql -u root -p tripmate < backend/src/main/resources/db/migration/20261230_attraction_city.sql
+```
+
+### 2.2 景点种子数据
+
+规划草稿确认时会校验景点必须真实存在于 `attraction` 表，因此本地需要先灌入候选景点：
+
+```bash
+mysql -u root -p tripmate < backend/src/main/resources/db/data/seed_attractions.sql
+```
+
+脚本可重复执行，当前提供 8 个杭州景点（`provider = seed`，坐标为近似值，接入高德 MCP 后替换）。
 
 ## 3. 启动
 
@@ -93,6 +118,19 @@ mvn test
 ```
 
 测试使用 H2 内存库（`test` profile），启动时自动执行 `db/schema.sql`，不会读写本地 `tripmate` 库，因此可以放心反复运行。
+
+### 5.1 模型接入冒烟测试
+
+`DeepSeekSmokeTest` 会真实调用 DeepSeek，因此默认跳过；只有设置了 `DEEPSEEK_API_KEY` 时才执行：
+
+```powershell
+$env:DEEPSEEK_API_KEY="你的 Key"
+cd backend
+mvn test -Dtest=DeepSeekSmokeTest
+```
+
+通过即说明「Spring AI → DeepSeek」链路可用。若返回 503，先检查 Key 是否有效；若返回 504，说明触发了超时（见 `application.yaml` 中的 `spring.http.clients.read-timeout`）。
+
 
 ## 6. 常见问题
 

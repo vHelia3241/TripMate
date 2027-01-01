@@ -601,6 +601,14 @@ Agent 应具备基础执行追踪能力。
 - Planning 模块已实现：会话开启与查询、需求提交与修订记录（`planning_revision` 递增）、草稿确认（4 项确定性校验 + 单事务落库）、版本列表/详情/恢复（恢复生成新版本，不覆盖历史）。
 - 草稿按设计不落库：AI/前端生成草稿后随确认请求整份提交，后端只在用户确认时写入正式版本。
 - 规划接口测试覆盖：会话与计划越权 404、修订号递增与原始需求不可覆盖、草稿校验全部分支（天数连续、日期对齐、景点存在、单日排序唯一）、确认后计划当前版本更新、版本列表倒序与天数统计、恢复生成新版本且历史保留。
+- AI 基础接入：Spring AI 2.1.0（BOM + `spring-ai-starter-model-deepseek`），模型名与地址可配；API Key 只从 `DEEPSEEK_API_KEY` 读取，未配置时应用仍可启动。
+- `AiChatClient` 作为模型调用唯一出入口：统一耗时日志，并把超时/鉴权失败/空响应映射为 504 / 503 / 502，不让底层 HTTP 异常穿透成 500；重试次数由默认 10 次收紧到 2 次，HTTP 连接/读超时分别为 5s / 60s。
+- `DeepSeekSmokeTest` 冒烟用例：读取 `application-local.yaml` 的 Key 并强制使用 H2 数据源，未配置 Key 时自动跳过，离线环境仍可保持测试全绿。
+- `attraction` 表新增 `city` 字段与城市索引，提供迁移脚本 `db/migration/20261230_attraction_city.sql` 和杭州种子数据脚本 `db/data/seed_attractions.sql`（8 个景点，可重复执行）。
+- AI Skill 统一契约：`AiSkill<I,O>` 接口、`SkillType`（四个 Skill 及版本）、`SkillResult`（Skill/Prompt 版本、耗时、success、warnings）与各 Skill 专用输入输出 DTO。
+- 提示词集中管理：`PromptRegistry` 读取 `resources/prompts/**`，支持 `{变量}` 渲染与缓存，模板缺失直接 500 快速失败。
+- 结构化输出解析：`StructuredOutputParser` 自动剥离 ```json 代码块，解析失败按 502 处理。
+- `RequirementAnalysisSkill` 骨架：提示词拼装、模型调用、结构化解析、rawText 由服务端回填已完成；`validate` 确定性校验留待实现。
 
 **当前代码结构（按实际源码）：**
 
@@ -616,6 +624,9 @@ Agent 应具备基础执行追踪能力。
 | com.tripmate.user | AuthController、UserService / UserServiceImpl、注册与登录 DTO |
 | com.tripmate.travelplan | TravelPlanController、TravelPlanService / TravelPlanServiceImpl、创建与更新请求 DTO、响应 DTO |
 | com.tripmate.planning | 会话与版本 Controller、PlanningService / ItineraryVersionService 接口及实现、需求与版本 DTO、状态枚举 |
+| com.tripmate.ai.client | AiChatClient 模型调用统一入口（超时、失败映射、耗时日志） |
+| com.tripmate.ai.skill | AiSkill 契约、SkillType、SkillResult、StructuredOutputParser；requirement 子包为需求分析 Skill 与 DTO |
+| com.tripmate.ai.prompt | PromptRegistry 提示词读取与渲染 |
 | com.tripmate.entity | 8 个数据库实体 |
 | com.tripmate.mapper | 8 个 MyBatis-Plus Mapper |
 
@@ -625,14 +636,13 @@ Agent 应具备基础执行追踪能力。
 
 **旅行计划与规划业务**
 - 行程草稿持久化：当前按设计不落库，草稿只在确认请求中整份传递，没有草稿暂存与查询接口。
-- 景点数据写入入口：`attraction` 表暂无落库服务，确认草稿前需要先有景点数据。
+- 景点数据写入入口：`attraction` 表仍无管理接口，目前用种子脚本支撑确认流程，后续接入高德 MCP 后由真实 POI 数据替换。
 - 版本号/修订号的并发控制：依赖唯一索引兜底，现有测试为单线程用例，未模拟真实并发。
 
 **Agent 与 Skill**
-- Spring AI 集成。
-- DeepSeek API 集成。
+- DeepSeek 真实调用验证（配置 `DEEPSEEK_API_KEY` 后执行 `DeepSeekSmokeTest`）。
 - TravelAgentService 实际编排。
-- 需求分析 Skill。
+- 需求分析 Skill 的确定性校验（日期与天数自洽、非法值、缺失字段规则）。
 - 景点推荐 Skill。
 - 行程规划 Skill。
 - 行程调整 Skill。

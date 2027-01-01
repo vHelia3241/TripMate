@@ -19,7 +19,6 @@ spring:
       base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
       chat:
         model: ${DEEPSEEK_CHAT_MODEL:deepseek-chat}
-        temperature: 0.3
     retry:
       # 默认为 10 次，对聊天接口过长，会长时间占住请求线程，这里收紧到 2 次
       max-attempts: 2

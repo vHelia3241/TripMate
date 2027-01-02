@@ -12,6 +12,7 @@ import com.tripmate.planning.dto.TravelRequirement;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -86,13 +87,7 @@ public class RequirementAnalysisSkill implements AiSkill<RequirementAnalysisInpu
         }
 
         TravelRequirement requirement = toRequirement(payload.requirement(), input.rawRequirement());
-        validate(requirement, payload);
-
-        return new RequirementAnalysisOutput(
-                requirement,
-                safeList(payload.missingFields()),
-                safeList(payload.conflicts()),
-                safeList(payload.followUpQuestions()));
+        return validate(requirement, payload);
     }
 
     /**
@@ -116,18 +111,66 @@ public class RequirementAnalysisSkill implements AiSkill<RequirementAnalysisInpu
     /**
      * 确定性校验：模型不负责判断对错，只负责提取
      *
-     * <p>TODO 待你实现（这一步是本 Skill 的核心）：</p>
+     * <p>规则：</p>
      * <ul>
-     *   <li>startDate / endDate 与 numDays 是否自洽：日期齐全时按日期反推天数，与模型给的天数比对；</li>
-     *   <li>numDays、travelerCount、totalBudget 是否为负数或 0 这类非法值；</li>
-     *   <li>city 是否为空但日期齐全（缺失信息应进入 missingFields，而不是静默通过）；</li>
-     *   <li>校验不通过时，是写进 conflicts 交给用户确认，还是直接拒绝，需要你定规则。</li>
+     *   <li>日期齐全时以日期为准反推天数；与模型给的天数不一致只记冲突，不拒绝请求；</li>
+     *   <li>预算为空或非正数时置 null 并记入缺失项——用户没填预算属于正常情况；</li>
+     *   <li>城市缺失、日期不全时记入缺失项，由前端追问；</li>
+     *   <li>只有拿不到可用数据（空响应、脏 JSON）才抛 502，这里一律不抛。</li>
      * </ul>
+     *
+     * <p>当前规则：日期优先、缺失信息进 missingFields 由前端追问，这里不抛异常。</p>
      */
-    private void validate(TravelRequirement requirement, RequirementAnalysisPayload payload) {
-        // TODO 待实现
+    private RequirementAnalysisOutput validate(TravelRequirement requirement, RequirementAnalysisPayload payload) {
+        List<String> conflicts = new ArrayList<>(safeList(payload.conflicts()));
+        List<String> missing = new ArrayList<>(safeList(payload.missingFields()));
+        Integer numDays = requirement.getNumDays();
+
+        // 1. 日期与天数
+        if (requirement.getStartDate() != null && requirement.getEndDate() != null) {
+            long realDays = ChronoUnit.DAYS.between(requirement.getStartDate(), requirement.getEndDate()) + 1;
+            // numDays 可能为 null（模型只给了日期），必须先判空再比较，否则拆箱会 NPE
+            if (numDays != null && realDays != numDays) {
+                conflicts.add("天数和日期不一致，按日期应为 " + realDays + " 天");
+            }
+            requirement.setNumDays((int) realDays);
+        } else {
+            missing.add("startDate/endDate/numDays");
+        }
+
+        // 2. 旅行人数校验：非法值只清洗，人数可以默认按 1 人处理
+        Integer travelerCount = requirement.getTravelerCount();
+        if (travelerCount != null && travelerCount <= 0) {
+            requirement.setTravelerCount(null);
+        }
+
+        // 3. 预算校验
+        if (requirement.getTotalBudget() == null || requirement.getTotalBudget().signum() <= 0) {
+            requirement.setTotalBudget(null);
+            missing.add("totalBudget");
+        }
+
+        // 4. 信息补全校验
+        if (requirement.getCity() == null || requirement.getCity().isEmpty()) {
+            if (requirement.getStartDate() != null && requirement.getEndDate() != null) {
+                missing.add("city");
+            }
+        }
+
+        // 5. 信息冲突校验：模型的 conflicts 已收进上面的列表，无需再追加汇总条目
+
+        List<String> followUpQuestions = safeList(payload.followUpQuestions());
+        // 模型可能已经报过同样的条目，去重后再返回
+        return new RequirementAnalysisOutput(
+                requirement,
+                missing.stream().distinct().toList(),
+                conflicts.stream().distinct().toList(),
+                List.copyOf(followUpQuestions));
     }
 
+    /**
+     * 安全转换为不可变列表：避免模型输出被篡改
+     */
     private List<String> safeList(List<String> source) {
         return source == null ? List.of() : List.copyOf(source);
     }

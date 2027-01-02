@@ -9,7 +9,6 @@ import com.tripmate.common.exception.BusinessException;
 import com.tripmate.common.exception.ErrorCode;
 import com.tripmate.planning.dto.TravelRequirement;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -139,9 +138,8 @@ class RequirementAnalysisSkillTest {
     }
 
     /**
-     * 待实现 validate 后启用：模型给出"三天"却给了五天的日期范围时应产出冲突提示
+     * 模型给出"三天"却给了五天的日期范围：服务端按日期纠正天数，并追加一条冲突提示
      */
-    @Disabled("validate 仍是 TODO，实现确定性校验后去掉该注解")
     @Test
     void conflictingDaysAreReportedAsWarnings() {
         when(aiChatClient.complete(anyString(), anyString(), anyString())).thenReturn("""
@@ -156,9 +154,32 @@ class RequirementAnalysisSkillTest {
 
         SkillResult<RequirementAnalysisOutput> result = skill.execute(input());
 
-        assertEquals(1, result.data().conflicts().size());
+        // 模型报的 1 条 + 服务端按日期算出的 1 条
+        assertEquals(2, result.data().conflicts().size());
+        assertTrue(result.data().conflicts().stream().anyMatch(conflict -> conflict.contains("5 天")));
         assertEquals(result.data().conflicts(), result.warnings());
         assertEquals(List.of("totalBudget"), result.data().missingFields());
+        // 以日期为准，天数被纠正为 5
+        assertEquals(5, result.data().requirement().getNumDays());
+    }
+
+    /**
+     * 模型只给日期没给天数时不能报空指针，天数应由日期推导
+     */
+    @Test
+    void daysAreDerivedFromDatesWhenModelOmitsNumDays() {
+        when(aiChatClient.complete(anyString(), anyString(), anyString())).thenReturn("""
+                {
+                  "requirement": {"city": "杭州", "startDate": "2026-05-01", "endDate": "2026-05-03",
+                                  "numDays": null, "totalBudget": 3000, "travelerCount": 2, "interests": []},
+                  "missingFields": [], "conflicts": [], "followUpQuestions": []
+                }
+                """);
+
+        SkillResult<RequirementAnalysisOutput> result = skill.execute(input());
+
+        assertEquals(3, result.data().requirement().getNumDays());
+        assertTrue(result.data().conflicts().isEmpty());
     }
 
     private RequirementAnalysisInput input() {
